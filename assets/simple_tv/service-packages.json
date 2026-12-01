@@ -1,0 +1,15 @@
+{
+  "services": [
+    { "id": "netflix", "label": "Netflix", "packageName": "com.netflix.ninja" },
+    { "id": "prime-video", "label": "Prime Video", "packageName": "com.amazon.amazonvideo.livingroom" },
+    { "id": "max", "label": "Max", "packageName": "com.wbd.stream" },
+    { "id": "hulu", "label": "Hulu", "packageName": "com.hulu.livingroomplus" },
+    { "id": "apple-tv", "label": "Apple TV", "packageName": "com.apple.atve.sony.appletv", "otherPackageNames": ["com.apple.atve.androidtv.appletv"] },
+    { "id": "peacock", "label": "Peacock", "packageName": "com.peacocktv.peacockandroid" },
+    { "id": "youtube", "label": "YouTube", "packageName": "com.google.android.youtube.tv" },
+    { "id": "disney-plus", "label": "Disney+", "packageName": "com.disney.disneyplus" },
+    { "id": "espn", "label": "ESPN", "packageName": "com.espn.score_center" },
+    { "id": "paramount-plus", "label": "Paramount+", "packageName": "com.cbs.ott" },
+    { "id": "spotify", "label": "Spotify", "packageName": "com.spotify.tv.android" }
+  ]
+}

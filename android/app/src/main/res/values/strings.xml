@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown under the Home button service in the TV's accessibility settings. -->
+    <string name="home_button_description">Makes the Home button open Simple TV, and opens Simple TV when Google TV’s home screen comes up on its own, as when the TV turns on. Holding Home opens the TV’s quick settings. It acts only on the Home button and on Google TV’s home screen, and it cannot see what is on the screen. Turn it off here at any time.</string>
+</resources>

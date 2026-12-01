@@ -1,0 +1,89 @@
+<!doctype html>
+<!--
+  The source of Simple TV's Android TV banner and launcher icon: the lit
+  valley of the Bierstadt painting that is the launcher's own background,
+  under the hero's shade, with STV in Figtree 800. Each drawing is shown
+  alone, filling the window, by its name after the #:
+
+    #banner           the 16:9 TV banner
+    #icon             the square icon, for launchers that take one picture
+    #icon-background  the adaptive icon's painting layer (108 dp canvas)
+    #icon-foreground  the adaptive icon's STV layer, on transparency, inside
+                      the 66 dp circle every launcher mask keeps
+
+  ../tool/render_android_brand_assets.ps1 serves this folder's parent,
+  screenshots each drawing with headless Chrome and exports the densities.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Simple TV brand</title>
+<style>
+  @font-face {
+    font-family: "Figtree";
+    src: url("../assets/fonts/Figtree-VariableFont_wght.ttf") format("truetype");
+    font-weight: 300 900;
+  }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  svg { display: none; width: 100vw; height: 100vh; }
+  svg.shown { display: block; }
+  text { font-family: "Figtree", sans-serif; font-weight: 800; fill: #f7f7f4; }
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position: absolute; width: 0; height: 0; display: block">
+  <defs>
+    <linearGradient id="shade-left" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0a0d12" stop-opacity="0.8"/>
+      <stop offset="0.36" stop-color="#0a0d12" stop-opacity="0.48"/>
+      <stop offset="0.7" stop-color="#0a0d12" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shade-bottom" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#0a0d12" stop-opacity="0.66"/>
+      <stop offset="0.55" stop-color="#0a0d12" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shade-icon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a0d12" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#0a0d12" stop-opacity="0.68"/>
+    </linearGradient>
+    <!-- The painting is 1920 x 1188; each view picks its part of it. -->
+    <symbol id="valley-wide" viewBox="296 403 1317 741" preserveAspectRatio="xMidYMid slice">
+      <image href="../assets/simple_tv/background-bierstadt.jpg" width="1920" height="1188"/>
+    </symbol>
+    <symbol id="valley-square" viewBox="604 356 743 743" preserveAspectRatio="xMidYMid slice">
+      <image href="../assets/simple_tv/background-bierstadt.jpg" width="1920" height="1188"/>
+    </symbol>
+  </defs>
+</svg>
+
+<svg id="banner" viewBox="0 0 320 180" preserveAspectRatio="none">
+  <use href="#valley-wide" width="320" height="180"/>
+  <rect width="320" height="180" fill="url(#shade-left)"/>
+  <rect width="320" height="180" fill="url(#shade-bottom)"/>
+  <text x="22" y="150" font-size="64" letter-spacing="-1.6">STV</text>
+</svg>
+
+<svg id="icon" viewBox="0 0 192 192" preserveAspectRatio="none">
+  <use href="#valley-square" width="192" height="192"/>
+  <rect width="192" height="192" fill="url(#shade-icon)"/>
+  <!-- Anchored left of centre: measured, the ink is centred there. -->
+  <text x="94" y="120.5" font-size="70" letter-spacing="-2.4" text-anchor="middle">STV</text>
+</svg>
+
+<svg id="icon-background" viewBox="0 0 108 108" preserveAspectRatio="none">
+  <use href="#valley-square" width="108" height="108"/>
+  <rect width="108" height="108" fill="url(#shade-icon)"/>
+</svg>
+
+<svg id="icon-foreground" viewBox="0 0 108 108" preserveAspectRatio="none">
+  <!-- Anchored left of centre: measured, the ink is centred there. -->
+  <text x="53" y="64.5" font-size="30" letter-spacing="-1" text-anchor="middle">STV</text>
+</svg>
+
+<script>
+  const name = location.hash.slice(1) || "banner";
+  const shown = document.getElementById(name);
+  if (shown) shown.classList.add("shown");
+</script>
+</body>
+</html>

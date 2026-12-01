@@ -1,0 +1,37 @@
+name: simple_tv_launcher
+description: Simple TV, a calm, local-first home screen for Google TV and Android TV.
+
+version: 1.0.1+2
+
+environment:
+  sdk: ">=3.4.3"
+  flutter: 3.24.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  shared_preferences: ^2.3.3
+  video_player: 2.9.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^5.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/simple_tv/background-bierstadt.jpg
+    - assets/simple_tv/background-bierstadt-rocky-mountains.jpg
+    - assets/simple_tv/background-turner.jpg
+    - assets/simple_tv/program-contact-sheet.png
+    - assets/simple_tv/service-packages.json
+    - assets/simple_tv/credits/tmdb-primary-short-blue.png
+  # Figtree is a variable font (weights 300 to 900 in one file); the theme
+  # selects a weight through its wght axis, see tv_design.dart. Licence:
+  # assets/fonts/Figtree-OFL.txt (SIL Open Font License 1.1).
+  fonts:
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/Figtree-VariableFont_wght.ttf

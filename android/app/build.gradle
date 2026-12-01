@@ -1,0 +1,180 @@
+/*
+ * FLauncher
+ * Copyright (C) 2021  Étienne Fesser
+ * Modified 2026 for Simple TV by the Simple TV contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+plugins {
+    id "com.android.application"
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+// Flutter's target-platform controls debug ABIs. Release artifacts are further
+// restricted to the two ARM families below.
+if (!project.hasProperty('target-platform')) {
+    project.ext.set('target-platform', 'android-arm,android-arm64,android-x64')
+} else {
+    def platforms = project.property('target-platform').split(',')
+    def filtered = platforms.findAll {
+        it == 'android-arm' || it == 'android-arm64' || it == 'android-x64'
+    }.join(',')
+    if (filtered) {
+        project.ext.set('target-platform', filtered)
+    }
+}
+
+def flutterTargetToAbi = [
+        'android-arm'  : 'armeabi-v7a',
+        'android-arm64': 'arm64-v8a',
+        'android-x86'  : 'x86',
+        'android-x64'  : 'x86_64',
+]
+def requestedAbis = project.property('target-platform')
+        .split(',')
+        .collect { flutterTargetToAbi[it] }
+        .findAll { it != null }
+        .unique()
+
+
+def localProperties = new Properties()
+def localPropertiesFile = rootProject.file('local.properties')
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.withReader('UTF-8') { reader ->
+        localProperties.load(reader)
+    }
+}
+
+def flutterVersionCode = localProperties.getProperty('flutter.versionCode')
+if (flutterVersionCode == null) {
+    flutterVersionCode = '1'
+}
+
+def flutterVersionName = localProperties.getProperty('flutter.versionName')
+if (flutterVersionName == null) {
+    flutterVersionName = '1.0'
+}
+
+// Release signing, each value from an environment variable, else from a
+// properties file kept outside the repo and named by SIGNING_PROPERTIES
+// (storeFile, storePassword, keyAlias, keyPassword), else from
+// android/local.properties. Without a keystore the release is unsigned.
+def signingProperties = new Properties()
+def signingPropertiesPath = System.getenv("SIGNING_PROPERTIES")
+if (signingPropertiesPath != null && file(signingPropertiesPath).exists()) {
+    file(signingPropertiesPath).withReader('UTF-8') { reader ->
+        signingProperties.load(reader)
+    }
+}
+def signingValue = { String variable, String key ->
+    System.getenv(variable) ?: signingProperties[key] ?: localProperties[key]
+}
+def keystoreFilePath = signingValue("KEYSTORE_FILE", "storeFile")
+def hasKeystore = keystoreFilePath != null && file(keystoreFilePath).exists()
+
+android {
+    dependenciesInfo {
+        // Disables dependency metadata when building APKs (for IzzyOnDroid/F-Droid)
+        includeInApk = false
+        // Disables dependency metadata when building Android App Bundles (for Google Play)
+        includeInBundle = false
+    }
+
+    defaultConfig {
+        // The id the app installs under. A build may set another with the
+        // APPLICATION_ID environment variable: a fork's own id, or the id of
+        // an earlier install it should update. Debug and profile builds add
+        // ".debug", so they install beside a release.
+        applicationId System.getenv("APPLICATION_ID") ?: "io.github.cfparrish.simpletv"
+        compileSdk 35
+        minSdk 21
+        targetSdk 35
+        versionCode flutterVersionCode.toInteger()
+        versionName flutterVersionName
+        ndk {
+            abiFilters(*requestedAbis)
+        }
+    }
+
+    signingConfigs {
+        debug {}
+        release {
+            if (hasKeystore) {
+                storeFile file(keystoreFilePath)
+                storePassword signingValue("KEYSTORE_PASSWORD", "storePassword")
+                keyAlias signingValue("KEY_ALIAS", "keyAlias")
+                keyPassword signingValue("KEY_PASSWORD", "keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            signingConfig signingConfigs.debug
+        }
+        // Compiled ahead of time like a release (fast to open, smooth) but
+        // signed like debug. With the debug id it upgrades a debug install
+        // in place, keeping its data (the Ruh link, the history).
+        profile {
+            applicationIdSuffix '.debug'
+            signingConfig signingConfigs.debug
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasKeystore) {
+                signingConfig signingConfigs.release
+            }
+            ndk {
+                abiFilters 'armeabi-v7a', 'arm64-v8a'
+            }
+        }
+    }
+
+    splits {
+        abi {
+            // https://stackoverflow.com/a/39950584/21037183
+            enable gradle.startParameter.taskNames.any { it.contains("assembleRelease") } && System.getenv("UNIVERSAL_ONLY") != "true"
+            reset()
+            include "armeabi-v7a", "arm64-v8a"
+            universalApk true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    namespace 'io.github.cfparrish.simpletv'
+
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            output.versionCodeOverride = variant.versionCode
+            def abi = output.getFilter(com.android.build.OutputFile.ABI)
+            if (abi != null) {
+                outputFileName = "SimpleTV-${abi}-${variant.buildType.name}.apk"
+            } else {
+                outputFileName = "SimpleTV-universal-${variant.buildType.name}.apk"
+            }
+        }
+    }
+}
+
+flutter {
+    source '../..'
+}
