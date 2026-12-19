@@ -54,6 +54,24 @@ class RuhTitleMatcher {
   }
 }
 
+/// The same title from the same app, in whatever row: the row itself, or
+/// one with the same app, kind (movie or show) and name, compared the way
+/// Ruh matching compares names ("(4K UHD)" or "Season 2" set aside), so an
+/// app that publishes a show's next episode as a new row, or a movie again
+/// under a new row, keeps one title.
+bool sameTitle(
+  ({String id, String? package, String title, bool episodic}) one,
+  ContinueWatchingItem other,
+) {
+  if (one.id == other.id) return true;
+  if (one.package != other.providerPackageName ||
+      one.episodic != other.isEpisodic) {
+    return false;
+  }
+  final name = ruhMatchKey(one.title);
+  return name.isNotEmpty && name == ruhMatchKey(other.title);
+}
+
 /// A title's name as matching compares it.
 String ruhMatchKey(String name) => name
     .toLowerCase()

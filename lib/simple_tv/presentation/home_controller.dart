@@ -24,11 +24,22 @@ class HomeController extends ChangeNotifier {
         if (!_suspended) unawaited(_refreshRuh());
       });
     }
+    // A card's day in Continue Watching after its app dropped it, and a
+    // short start's week, end on a pass: while the launcher sits in front
+    // with nothing changing, this gives it one.
+    _historyTimer = Timer.periodic(historyPassInterval, (_) {
+      if (!_suspended) unawaited(refreshProviderContent());
+    });
     _contentSubscription = dependencies.contentChanges.listen(
       (_) {
-        // While another app is in front the change only leaves the rows
-        // stale; resumeRefreshes reloads them once the launcher is back.
-        if (_suspended) return;
+        // While another app is in front the rows are only noted (where each
+        // has got to, for Finished or moved on), never shown or judged;
+        // resumeRefreshes reloads them once the launcher is back.
+        if (_suspended) {
+          _observeDebounce?.cancel();
+          _observeDebounce = Timer(observeDelay, () => unawaited(_observe()));
+          return;
+        }
         _contentDebounce?.cancel();
         _contentDebounce = Timer(
           const Duration(milliseconds: 400),
@@ -140,12 +151,31 @@ class HomeController extends ChangeNotifier {
   RuhTitleMatcher _ruhMatcher = RuhTitleMatcher.empty;
 
   /// Every Continue Watching row the apps publish now, before the TV's own
-  /// moves hide some: a moved card can go back only while its app still
-  /// lists it.
+  /// moves hide some, and without the cards Simple TV holds: whether a card
+  /// moving between the rows is one its app lists.
   Set<String> _providerContinueIds = const {};
   Timer? _ruhTimer;
   StreamSubscription<String>? _contentSubscription;
   Timer? _contentDebounce;
+  Timer? _observeDebounce;
+  Timer? _historyTimer;
+
+  /// How often the rows are read again while the launcher sits in front.
+  static const historyPassInterval = Duration(minutes: 30);
+
+  /// Continue Watching as last read, before the cards in Finished or moved
+  /// on are taken out: what [continueWatching] is drawn from again whenever
+  /// the history changes, so a card that leaves Finished shows at once.
+  List<ContinueWatchingItem> _published = const [];
+
+  /// How long the rows are left to settle, while another app is in front,
+  /// before they are noted: an app writes its row several times as playback
+  /// starts and stops.
+  static const observeDelay = Duration(seconds: 5);
+
+  /// Changes to the history, the tracker's passes and the viewer's moves,
+  /// one at a time, so neither saves over the other.
+  Future<void> _historyWork = Future.value();
   var _refreshing = false;
   var _refreshAgain = false;
   var _hydrating = false;
@@ -195,15 +225,15 @@ class HomeController extends ChangeNotifier {
         dependencies.background.loadPictures(),
         dependencies.settings.loadSettings(),
       ]);
-      continueWatching = results[0] as List<ContinueWatchingItem>;
-      _providerContinueIds = {for (final item in continueWatching) item.id};
+      _published = results[0] as List<ContinueWatchingItem>;
+      _providerContinueIds = _listedIds(_published);
       arrivalChannels = results[1] as List<ArrivalChannel>;
       final loadedApps =
           results[2] as ({List<InstalledApp> shown, List<InstalledApp> all});
       apps = loadedApps.shown;
       installedApps = loadedApps.all;
       _setHistory(results[3] as List<CompletedItem>);
-      continueWatching = _withoutLocalHistory(continueWatching);
+      continueWatching = _withoutLocalHistory(_published);
       _pictures = results[4] as List<BackgroundSelection>;
       settings = results[5] as LauncherSettings;
       _sessionTurn = settings.sessionTurn;
@@ -234,12 +264,19 @@ class HomeController extends ChangeNotifier {
     _contentDebounce?.cancel();
   }
 
+  /// Notes where the apps' rows have got to while another app is in front.
+  Future<void> _observe() => _historyTask(() async {
+        if (_disposed || !_suspended) return;
+        await dependencies.deviceHistory.observe();
+      });
+
   /// Reloads what may have changed while the launcher was away: the provider
   /// rows (the viewer has probably been watching) and the installed apps
   /// (one may have been installed or removed). Posters and hero pictures
   /// that failed before get another chance.
   Future<void> resumeRefreshes() async {
     _suspended = false;
+    _observeDebounce?.cancel();
     _failedRuhArtwork.clear();
     _failedHeroArtwork.clear();
     await Future.wait<void>([
@@ -319,9 +356,9 @@ class HomeController extends ChangeNotifier {
           dependencies.newArrivals.loadChannels(),
         ]);
         if (_disposed) return;
-        final published = results[0] as List<ContinueWatchingItem>;
-        _providerContinueIds = {for (final item in published) item.id};
-        continueWatching = _withoutLocalHistory(published);
+        _published = results[0] as List<ContinueWatchingItem>;
+        _providerContinueIds = _listedIds(_published);
+        continueWatching = _withoutLocalHistory(_published);
         arrivalChannels = results[1] as List<ArrivalChannel>;
         _applyCachedArtwork();
         notifyListeners();
@@ -381,22 +418,61 @@ class HomeController extends ChangeNotifier {
     return null;
   }
 
-  /// Whether a Finished card can go back to Continue Watching: the viewer
-  /// moved it there, and its app still lists it.
-  bool canMoveBack(CompletedItem item) =>
-      item.suppressesContinueWatching && _providerContinueIds.contains(item.id);
-
-  /// Continue Watching's one action: the card moves to Finished or
-  /// moved on, whether it was finished or given up, so anyone can clear it.
+  /// Continue Watching's one move: the card goes to Finished or moved on,
+  /// as the viewer's own (moved on), whether it was finished or given up,
+  /// and stays there until its app lists something new for it.
   Future<void> moveToFinished(ContinueWatchingItem item) =>
-      setDisposition(item, LocalDisposition.gaveUp);
+      _historyTask(() async {
+        await dependencies.localHistory.saveDisposition(
+          item,
+          LocalDisposition.gaveUp,
+          listed: _providerContinueIds.contains(item.id),
+          seenEpisodes: [
+            for (final other in continueWatching)
+              if (!other.kept && sameTitle(item.identity, other))
+                other.episodeKey,
+          ],
+        );
+        await _reloadHistory();
+      });
 
-  /// Finished's one action: the card goes back to Continue Watching, where
-  /// its app's row shows again once the rows are read.
+  /// A Finished card back to Continue Watching, first in the row, at the
+  /// episode and place it had. When its app no longer lists it, Simple TV
+  /// holds the card until the app lists the title again.
   Future<void> moveBackToContinue(CompletedItem item) async {
-    await removeHistory(item);
+    await _historyTask(() async {
+      final card = item.asContinueItem();
+      await dependencies.localHistory.remove(item.id);
+      await dependencies.deviceHistory.bringBack(
+        card,
+        listed: _providerContinueIds.contains(item.id),
+      );
+      await dependencies.continueWatching.recordLaunch(card);
+      await _reloadHistory();
+    });
     if (_disposed) return;
-    unawaited(refreshProviderContent());
+    await refreshProviderContent();
+  }
+
+  /// The viewer's Remove: the card leaves Finished and does not go to
+  /// Continue Watching. It shows again only if its app lists something new
+  /// for it.
+  Future<void> removeFromFinished(CompletedItem item) =>
+      _historyTask(() async {
+        await dependencies.localHistory.hide(item.id);
+        await _reloadHistory();
+      });
+
+  /// Play on a Finished card: its app's own link for the episode or movie,
+  /// which most apps resume where it stopped; when the app refuses the link,
+  /// the TV's search for the title. False when neither opened.
+  Future<bool> playFinished(CompletedItem item) async {
+    final opened = await dependencies.launcher.launchProviderIntent(
+      item.playbackIntent,
+      expectedPackage: item.providerPackageName,
+    );
+    if (opened) return true;
+    return dependencies.systemServices.openSystemSearch(item.title);
   }
 
   /// After the panel changed a rating or a list the feed differs (a
@@ -575,22 +651,20 @@ class HomeController extends ChangeNotifier {
   static String _artworkKey(ArtworkReference artwork) =>
       '${artwork.primaryUri}|${artwork.thumbnailUri}';
 
-  Future<void> setDisposition(
-    ContinueWatchingItem item,
-    LocalDisposition disposition,
-  ) async {
-    await dependencies.localHistory.saveDisposition(item, disposition);
-    continueWatching = continueWatching
-        .where((candidate) => candidate.id != item.id)
-        .toList(growable: false);
+  Future<void> _reloadHistory() async {
     _setHistory(await dependencies.localHistory.loadItems());
+    if (_disposed) return;
+    continueWatching = _withoutLocalHistory(_published);
+    _applyCachedArtwork();
     notifyListeners();
   }
 
-  Future<void> removeHistory(CompletedItem item) async {
-    await dependencies.localHistory.remove(item.id);
-    _setHistory(await dependencies.localHistory.loadItems());
-    notifyListeners();
+  /// Runs [task] after every history change before it, and before any
+  /// after it.
+  Future<void> _historyTask(Future<void> Function() task) {
+    final run = _historyWork.then((_) => task());
+    _historyWork = run.catchError((Object _) {});
+    return run;
   }
 
   Future<bool> launchContinue(ContinueWatchingItem item) async {
@@ -603,12 +677,6 @@ class HomeController extends ChangeNotifier {
   }
 
   Future<bool> launchArrival(ArrivalItem item) =>
-      dependencies.launcher.launchProviderIntent(
-        item.playbackIntent,
-        expectedPackage: item.providerPackageName,
-      );
-
-  Future<bool> launchHistory(CompletedItem item) =>
       dependencies.launcher.launchProviderIntent(
         item.playbackIntent,
         expectedPackage: item.providerPackageName,
@@ -627,33 +695,48 @@ class HomeController extends ChangeNotifier {
         .toList(growable: false);
   }
 
+  /// A card is in one row at a time: one in Finished or moved on (or
+  /// removed) is not in Continue Watching.
   List<ContinueWatchingItem> _withoutLocalHistory(
     List<ContinueWatchingItem> items,
   ) {
-    final completedIds = _storedHistory
-        .where((item) => item.suppressesContinueWatching)
-        .map((item) => item.id)
-        .toSet();
+    final completedIds = {for (final item in _storedHistory) item.id};
     return items
         .where((item) => !completedIds.contains(item.id))
         .toList(growable: false);
   }
 
+  static Set<String> _listedIds(List<ContinueWatchingItem> items) => {
+        for (final item in items)
+          if (!item.kept) item.id,
+      };
+
   Future<void> _reconcileDeviceHistory() async {
     if (_syncingDeviceHistory || _disposed) return;
     _syncingDeviceHistory = true;
+    var returned = false;
     try {
-      await dependencies.deviceHistory.reconcile();
+      await _historyTask(() async {
+        if (_disposed) return;
+        final before = {for (final item in _storedHistory) item.id};
+        await dependencies.deviceHistory.reconcile();
+        if (_disposed) return;
+        _setHistory(await dependencies.localHistory.loadItems());
+        returned = before
+            .difference({for (final item in _storedHistory) item.id})
+            .isNotEmpty;
+      });
       if (_disposed) return;
-      _setHistory(await dependencies.localHistory.loadItems());
-      if (_disposed) return;
-      continueWatching = _withoutLocalHistory(continueWatching);
+      continueWatching = _withoutLocalHistory(_published);
       _applyCachedArtwork();
       notifyListeners();
       unawaited(_hydrateArtwork());
     } finally {
       _syncingDeviceHistory = false;
     }
+    // Cards went back to Continue Watching: the rows are read again, so one
+    // the last read left out (a short start played again) shows too.
+    if (returned && !_disposed) unawaited(refreshProviderContent());
   }
 
   /// One pipeline at a time: a call during a pass queues one more pass, so
@@ -1039,6 +1122,8 @@ class HomeController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _contentDebounce?.cancel();
+    _observeDebounce?.cancel();
+    _historyTimer?.cancel();
     _artworkNotify?.cancel();
     _ruhTimer?.cancel();
     _ruh?.removeListener(_handleRuhChange);

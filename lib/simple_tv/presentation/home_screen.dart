@@ -553,31 +553,50 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
         name: item.title,
         artwork: item.artwork,
         contentType: item.contentType,
-        move: PanelMove(
-          icon: Icons.check_circle_outline_rounded,
-          label: 'Move to Finished',
-          detail: 'Clears it from Continue Watching',
-          onMove: () => _controller.moveToFinished(item),
-        ),
+        moves: [
+          PanelMove(
+            icon: Icons.check_circle_outline_rounded,
+            label: 'Move to Finished',
+            detail: 'Clears it from Continue Watching',
+            onMove: () => _controller.moveToFinished(item),
+          ),
+        ],
       );
 
-  /// Select on a Finished or moved on card: the title panel, with Rate and
-  /// Lists when the title is on Ruh, and the move back to Continue Watching
-  /// while its app still lists it.
+  /// Select on a Finished or moved on card: the title panel, with Play
+  /// (the app's own link, where it stopped), Rate and Lists when the title
+  /// is on Ruh, and two moves: back to Continue Watching, or off the row.
   Future<void> _showHistoryActions(CompletedItem item) => _showWatchedPanel(
         shelfTitle: 'Finished or moved on',
         itemId: item.id,
         name: item.title,
         artwork: item.artwork,
         contentType: item.contentType,
-        move: _controller.canMoveBack(item)
-            ? PanelMove(
-                icon: Icons.undo_rounded,
-                label: 'Move back',
-                detail: 'Puts it back in Continue Watching',
-                onMove: () => _controller.moveBackToContinue(item),
-              )
-            : null,
+        play: PanelPlay(
+          detail: switch (episodeLabel(
+            seasonNumber: item.seasonNumber,
+            episodeNumber: item.episodeNumber,
+            episodeTitle: item.episodeTitle,
+          )) {
+            final episode? => 'Opens $episode in ${item.providerName}',
+            null => 'Opens it in ${item.providerName}',
+          },
+          onPlay: () => _controller.playFinished(item),
+        ),
+        moves: [
+          PanelMove(
+            icon: Icons.undo_rounded,
+            label: 'Move back',
+            detail: 'Puts it back in Continue Watching',
+            onMove: () => _controller.moveBackToContinue(item),
+          ),
+          PanelMove(
+            icon: Icons.delete_outline_rounded,
+            label: 'Remove',
+            detail: 'Clears it from this row',
+            onMove: () => _controller.removeFromFinished(item),
+          ),
+        ],
       );
 
   /// The panel for a card an app published: no Watch or Trailer (the card
@@ -590,7 +609,8 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
     required String name,
     required ArtworkReference artwork,
     required ProgramContentType contentType,
-    PanelMove? move,
+    PanelPlay? play,
+    List<PanelMove> moves = const [],
   }) async {
     final rowKey = _focus.activeRowKey;
     final match = _controller.ruhTitleFor(name, contentType);
@@ -622,7 +642,8 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
               ? 'Not in your Ruh lists. Add it to a list on your phone, '
                   'and Rate and Lists will show up here.'
               : null,
-      move: move,
+      play: play,
+      moves: moves,
     );
     _focus.restoreRowFocus(rowKey, itemId);
   }

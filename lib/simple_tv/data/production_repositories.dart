@@ -201,6 +201,11 @@ Future<SimpleTvDependencies> createProductionDependencies() async {
   final sessionTurn = (preferences.getInt(sessionTurnKey) ?? -1) + 1;
   await preferences.setInt(sessionTurnKey, sessionTurn);
   final localHistory = SharedPreferencesLocalHistoryRepository(preferences);
+  final deviceHistory = SharedPreferencesDeviceHistoryTracker(
+    bridge,
+    preferences,
+    localHistory,
+  );
   final appChoice = AppChoiceStore(preferences, catalog);
   final installedApps =
       AndroidInstalledAppsRepository(bridge, catalog, appChoice);
@@ -214,15 +219,12 @@ Future<SimpleTvDependencies> createProductionDependencies() async {
       bridge,
       catalog,
       preferences: preferences,
+      kept: deviceHistory,
     ),
     newArrivals: newArrivals,
     installedApps: installedApps,
     localHistory: localHistory,
-    deviceHistory: SharedPreferencesDeviceHistoryTracker(
-      bridge,
-      preferences,
-      localHistory,
-    ),
+    deviceHistory: deviceHistory,
     artwork: const AndroidArtworkRepository(bridge),
     background: PicturesBackgroundRepository(bridge.getBackgroundsFolder),
     settings: ProductionSettingsRepository(

@@ -42,14 +42,15 @@ class ContinueCard extends StatefulWidget {
   /// `S2 · E4 · 21 min left`, or the episode title when the provider gives
   /// no numbers; null when nothing beyond the title is known.
   static String? caption(ContinueWatchingItem item) {
-    final parts = <String>[];
-    final season = item.seasonNumber;
-    final episode = item.episodeNumber;
-    if (season != null && episode != null) {
-      parts.add('S$season · E$episode');
-    } else if (item.episodeTitle case final title?) {
-      parts.add(title);
-    }
+    final parts = <String>[
+      if (episodeLabel(
+        seasonNumber: item.seasonNumber,
+        episodeNumber: item.episodeNumber,
+        episodeTitle: item.episodeTitle,
+      )
+          case final episode?)
+        episode,
+    ];
     final position = item.position;
     final duration = item.duration;
     if (position != null && duration != null && duration > position) {

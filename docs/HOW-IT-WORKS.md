@@ -12,7 +12,8 @@ The interface is drawn on a 1920 by 1080 logical surface and also adapts to
 Three destinations, all driven by the remote:
 
 - **For You**: profile-current Continue Watching, the approved app rail, and a
-  device-wide Finished-or-moved-on archive observed on this TV.
+  device-wide Finished-or-moved-on archive observed on this TV, where a card
+  can be played, moved back or removed.
 - **New**: the lists a linked Ruh account sends to this TV (see below), then a
   high-confidence New seasons for you row when a provider labels episode one of
   season two or later as new, followed by the non-empty preview channels
@@ -202,8 +203,10 @@ activity timestamp. Meaningful activity is a launch, real playback advance,
 provider kind change, or a newly observed item; a provider refresh alone never
 makes an item recent. A known movie or season-one episode-one is withheld when
 its provider reports less than two minutes of Continue playback. Next and New
-episode entries are never removed by that accidental-start rule, and missing
-type/episode metadata is never guessed.
+episode entries are never removed by that short-start rule, and missing
+type/episode metadata is never guessed. Continue Watching also shows the
+cards Simple TV holds after their apps dropped them (see Finished or moved
+on).
 New shows every non-empty preview channel from the home screen's video apps.
 Watchlist/My List rows are left out: on the TVs tested they did not reflect the
 viewer's actual saved lists. Repeated provider/title records are merged, and channels with identical
@@ -233,15 +236,39 @@ Left/Right directly between tabs and performs no provider or storage work.
 
 ## Finished or moved on
 
-Finished or moved on stores bounded local metadata, not video. Movies may be
-archived after reaching 90 percent or after a confirmed individual
-disappearance. Episodes are never archived individually at 90 percent. A series
-becomes Caught up only after its completed episode disappears, the provider
-publishes no next episode for the same series, and the existing confirmation
-delay expires; it automatically leaves history when another episode or season
-appears. Bulk provider/profile resets are not classified as completions. This is
-device-wide history, while Continue Watching always remains the providers'
-current live state.
+Finished or moved on stores bounded local metadata, not video: each entry
+keeps the Watch Next row it came from (the episode, where it stopped, the
+app's own link). Simple TV sees only the rows apps publish, so a card is in
+one row at a time and moves by these rules:
+
+- A movie its app still lists at 95 percent or more is Finished at once. A
+  pause short of that is not an ending.
+- A row its app stops listing stays in Continue Watching for 24 hours, held by
+  Simple TV, because apps drop a finished episode before they add the next
+  and drop and re-add rows. Then a movie last seen at 90 percent or more is
+  Finished (at once, without the wait: the app dropping it near its end says
+  it ended), a series whose last episode was seen there is Caught up, and
+  anything else is Stopped where it was ("Stopped at S2 · E5").
+- A short start (a movie or a season-one episode-one played for under two
+  minutes) stays out of Continue Watching and is moved on a week after it was
+  first seen, unless it is watched further.
+- Nothing moves when the same title is listed under another row (same app,
+  same kind, same name once "(4K UHD)" or "Season 2" are set aside), or when
+  an app's rows vanish together (a sign-out or a profile switch).
+- A card goes back to Continue Watching as soon as its app lists something
+  new for it: another episode, the title again after the app dropped it, or
+  the title played on. A finished movie listed again at its end stays.
+
+While another app is in front, Simple TV notes where the rows have got to
+(one read of Watch Next when an app changes its rows, nothing drawn and
+nothing decided), so a title watched to its end is judged by how far it got.
+
+Select on a Finished card opens its panel: Play opens the app's own link
+(most apps resume where it stopped; if the app refuses the link, the TV's
+search for the title opens instead), Move back puts it back in Continue
+Watching at the episode it had (held by Simple TV until the app lists the
+title again, if the app no longer does), and Remove clears it from the row
+without putting it in Continue Watching.
 
 ## The service list
 

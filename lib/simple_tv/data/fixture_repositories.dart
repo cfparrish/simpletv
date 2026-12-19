@@ -5,6 +5,7 @@
 
 import '../domain/models.dart';
 import '../domain/repositories.dart';
+import 'local_history_repository.dart' show completedFrom;
 
 const _fixtureArtworkRatio = 16 / 9;
 
@@ -14,8 +15,25 @@ ArtworkReference _art(int index) => ArtworkReference(
     );
 
 class FixtureContinueWatchingRepository implements ContinueWatchingRepository {
+  FixtureContinueWatchingRepository({this.kept});
+
+  /// The cards held beyond the fixed rows, first, as a real repository
+  /// ranks a card the viewer just brought back.
+  final KeptCards? kept;
+
   @override
-  Future<List<ContinueWatchingItem>> loadItems() async => [
+  Future<List<ContinueWatchingItem>> loadItems() async {
+    final listed = _listed;
+    final ids = {for (final item in listed) item.id};
+    final view = await kept?.keptCards(listed) ?? KeptCardsView.empty;
+    return [
+      for (final item in view.items)
+        if (!ids.contains(item.id)) item,
+      ...listed,
+    ];
+  }
+
+  List<ContinueWatchingItem> get _listed => [
         ContinueWatchingItem(
           id: 'continue-coastline',
           providerName: 'Hulu',
@@ -358,24 +376,30 @@ class InMemoryLocalHistoryRepository implements LocalHistoryRepository {
   Future<void> saveDisposition(
     ContinueWatchingItem item,
     LocalDisposition disposition, {
-    bool suppressesContinueWatching = true,
+    bool byViewer = true,
     DateTime? recordedAt,
+    bool listed = true,
+    List<String> seenEpisodes = const [],
   }) async {
     _items.removeWhere((candidate) => candidate.id == item.id);
     _items.insert(
       0,
-      CompletedItem(
-        id: item.id,
-        providerName: item.providerName,
-        title: item.title,
-        playbackIntent: item.playbackIntent,
-        artwork: item.artwork,
-        disposition: disposition,
-        suppressesContinueWatching: suppressesContinueWatching,
+      completedFrom(
+        item,
+        disposition,
+        byViewer: byViewer,
         recordedAt: recordedAt,
-        contentType: item.contentType,
+        listed: listed,
+        seenEpisodes: seenEpisodes,
       ),
     );
+  }
+
+  @override
+  Future<void> saveItems(List<CompletedItem> items) async {
+    _items
+      ..clear()
+      ..addAll(items);
   }
 
   @override
@@ -384,14 +408,55 @@ class InMemoryLocalHistoryRepository implements LocalHistoryRepository {
   }
 
   @override
+  Future<void> hide(String id) async {
+    final index = _items.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    _items[index] = _items[index].copyWith(
+      disposition: LocalDisposition.hidden,
+      byViewer: true,
+    );
+  }
+
+  @override
   Future<void> clearLegacyAutomaticItems() async {
-    _items.removeWhere((item) => !item.suppressesContinueWatching);
+    _items.removeWhere((item) => !item.byViewer);
   }
 }
 
-class FixtureDeviceHistoryTracker implements DeviceHistoryTracker {
+/// Decides nothing on its own; holds the cards the viewer brings back.
+class FixtureDeviceHistoryTracker implements DeviceHistoryTracker, KeptCards {
+  final Map<String, ContinueWatchingItem> _restored = {};
+  final Set<String> _broughtBack = {};
+
   @override
   Future<void> reconcile() async {}
+
+  @override
+  Future<void> observe() async {}
+
+  @override
+  Future<void> bringBack(
+    ContinueWatchingItem item, {
+    required bool listed,
+  }) async {
+    if (listed) {
+      _broughtBack.add(item.id);
+    } else {
+      _restored[item.id] = item;
+    }
+  }
+
+  @override
+  Future<KeptCardsView> keptCards(List<ContinueWatchingItem> listed) async {
+    final ids = {for (final item in listed) item.id};
+    return KeptCardsView(
+      items: [
+        for (final item in _restored.values)
+          if (!ids.contains(item.id)) item.asKept(),
+      ],
+      showAnyway: _broughtBack.intersection(ids),
+    );
+  }
 }
 
 class FixtureBackgroundRepository implements BackgroundRepository {
@@ -447,6 +512,12 @@ class FixtureSettingsRepository implements SettingsRepository {
 }
 
 class FixtureContentLauncher implements ContentLauncher {
+  /// Whether apps accept the links they are handed.
+  bool acceptsLinks = true;
+
+  /// The links handed to apps, in order.
+  final List<Uri> launched = [];
+
   @override
   Future<bool> launchApp(InstalledApp app) async => true;
 
@@ -454,8 +525,10 @@ class FixtureContentLauncher implements ContentLauncher {
   Future<bool> launchProviderIntent(
     Uri intentUri, {
     required String? expectedPackage,
-  }) async =>
-      true;
+  }) async {
+    launched.add(intentUri);
+    return acceptsLinks;
+  }
 }
 
 class FixtureArtworkRepository implements ArtworkRepository {
@@ -532,12 +605,13 @@ class FixtureSystemServices implements SystemServices {
 
 SimpleTvDependencies createFixtureDependencies() {
   final apps = FixtureInstalledAppsRepository();
+  final deviceHistory = FixtureDeviceHistoryTracker();
   return SimpleTvDependencies(
-    continueWatching: FixtureContinueWatchingRepository(),
+    continueWatching: FixtureContinueWatchingRepository(kept: deviceHistory),
     newArrivals: FixtureNewArrivalsRepository(),
     installedApps: apps,
     localHistory: InMemoryLocalHistoryRepository(),
-    deviceHistory: FixtureDeviceHistoryTracker(),
+    deviceHistory: deviceHistory,
     artwork: FixtureArtworkRepository(),
     background: FixtureBackgroundRepository(),
     settings: FixtureSettingsRepository(),

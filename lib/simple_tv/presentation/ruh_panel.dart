@@ -26,6 +26,8 @@ const ruhListsButtonKey = Key('ruh-lists-button');
 const ruhRaterKey = Key('ruh-rater');
 const ruhListsViewKey = Key('ruh-lists-view');
 const ruhMoveButtonKey = Key('ruh-move-button');
+const ruhSecondMoveButtonKey = Key('ruh-move-button-2');
+const ruhPlayButtonKey = Key('ruh-play-button');
 const ruhPanelNoteKey = Key('ruh-panel-note');
 const ruhPanelNoticeKey = Key('ruh-panel-notice');
 const ruhPanelCreditKey = Key('ruh-panel-credit');
@@ -54,8 +56,9 @@ class RuhPanelChanges {
   Future<void> get settled => Future.wait(_writes);
 }
 
-/// A Continue Watching or Finished card's own action in its panel:
-/// it moves the card to the other row, and the panel closes once it has.
+/// A Continue Watching or Finished card's own action in its panel: it
+/// moves the card to the other row, or off its row, and the panel closes
+/// once it has.
 @immutable
 class PanelMove {
   const PanelMove({
@@ -71,6 +74,16 @@ class PanelMove {
   final Future<void> Function() onMove;
 }
 
+/// Play on a Finished card: [onPlay] opens it, and answers whether
+/// anything opened.
+@immutable
+class PanelPlay {
+  const PanelPlay({required this.detail, required this.onPlay});
+
+  final String detail;
+  final Future<bool> Function() onPlay;
+}
+
 /// Opens the title panel over the page. Back closes it, and the dialog route
 /// hands focus back to the card that opened it. The future completes once
 /// the closing transition has finished, so the caller can check where focus
@@ -78,7 +91,7 @@ class PanelMove {
 /// [actions], the panel also offers Rate and Lists; [onChanged] runs once
 /// after it closes if either changed anything. A Continue Watching or
 /// Finished card's panel has no Watch or Trailer ([offerWatch] false) and
-/// may carry a [note] and its [move].
+/// may carry a [note], Play ([play]) and its [moves] (at most two).
 Future<void> showRuhTitlePanel(
   BuildContext context, {
   required CatalogTitle title,
@@ -89,7 +102,8 @@ Future<void> showRuhTitlePanel(
   VoidCallback? onChanged,
   bool offerWatch = true,
   String? note,
-  PanelMove? move,
+  PanelPlay? play,
+  List<PanelMove> moves = const [],
 }) async {
   final changes = RuhPanelChanges();
   final route = DialogRoute<void>(
@@ -104,7 +118,8 @@ Future<void> showRuhTitlePanel(
       changes: changes,
       offerWatch: offerWatch,
       note: note,
-      move: move,
+      play: play,
+      moves: moves,
     ),
   );
   await Navigator.of(context).push(route);
@@ -139,7 +154,8 @@ class RuhTitlePanel extends StatefulWidget {
     this.changes,
     this.offerWatch = true,
     this.note,
-    this.move,
+    this.play,
+    this.moves = const [],
   });
 
   final CatalogTitle title;
@@ -154,7 +170,10 @@ class RuhTitlePanel extends StatefulWidget {
   final String? note;
 
   /// The card's move to the other row, under everything else.
-  final PanelMove? move;
+  final PanelPlay? play;
+
+  /// At most two, one under the other.
+  final List<PanelMove> moves;
 
   /// The list the title was opened from, for the eyebrow.
   final String? shelfTitle;
@@ -183,7 +202,11 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
   final FocusNode _rateNode = FocusNode(debugLabel: 'ruh-rate');
   final FocusNode _listsNode = FocusNode(debugLabel: 'ruh-lists');
   final FocusNode _editorNode = FocusNode(debugLabel: 'ruh-editor');
-  final FocusNode _moveNode = FocusNode(debugLabel: 'ruh-move');
+  final FocusNode _playNode = FocusNode(debugLabel: 'ruh-play');
+  final List<FocusNode> _moveNodes = [
+    FocusNode(debugLabel: 'ruh-move'),
+    FocusNode(debugLabel: 'ruh-move-2'),
+  ];
   bool _moving = false;
   final GlobalKey _artKey = GlobalKey();
   final Map<String, GlobalKey> _rowKeys = {};
@@ -225,7 +248,10 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
     _rateNode.dispose();
     _listsNode.dispose();
     _editorNode.dispose();
-    _moveNode.dispose();
+    _playNode.dispose();
+    for (final node in _moveNodes) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -266,6 +292,13 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
       _notice = launched ? null : unavailable;
     });
   }
+
+  void _play() => unawaited(
+        _launch(
+          widget.play!.onPlay,
+          'Could not open it on this TV',
+        ),
+      );
 
   void _watch() => unawaited(
         _launch(
@@ -487,13 +520,18 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
     );
   }
 
-  /// The panel's buttons, row by row: Watch, Trailer, Rate and Lists side by
-  /// side, the card's move; each only when the panel has it.
+  /// The card's moves, at most two.
+  List<PanelMove> get _moves => widget.moves.take(_moveNodes.length).toList();
+
+  /// The panel's buttons, row by row: Play, Watch, Trailer, Rate and Lists
+  /// side by side, then the card's moves; each only when the panel has it.
   List<List<FocusNode>> get _buttonRows => [
+        if (widget.play != null) [_playNode],
         if (widget.offerWatch) [_watchNode],
         if (widget.offerWatch) [_trailerNode],
         if (widget.actions != null) [_rateNode, _listsNode],
-        if (widget.move != null) [_moveNode],
+        for (var index = 0; index < _moves.length; index++)
+          [_moveNodes[index]],
       ];
 
   /// Up and Down move between the rows, Left and Right within one; Left and
@@ -528,9 +566,8 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
     return KeyEventResult.handled;
   }
 
-  Future<void> _move() async {
-    final move = widget.move;
-    if (move == null || _moving) return;
+  Future<void> _move(PanelMove move) async {
+    if (_moving) return;
     setState(() {
       _moving = true;
       _notice = null;
@@ -745,6 +782,21 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
                             ),
                           ),
                         if (!editing) ...[
+                          if (widget.play case final play?)
+                            LayoutId(
+                              id: _PanelPart.play,
+                              child: _PanelAction(
+                                key: ruhPlayButtonKey,
+                                icon: Icons.play_arrow_rounded,
+                                label: 'Play',
+                                detail: play.detail,
+                                metrics: metrics,
+                                focusNode: _playNode,
+                                autofocus: firstButton == _playNode,
+                                onKeyEvent: _buttonKey,
+                                onPressed: _play,
+                              ),
+                            ),
                           if (widget.offerWatch) ...[
                             LayoutId(
                               id: _PanelPart.watch,
@@ -813,19 +865,33 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
                                 ],
                               ),
                             ),
-                          if (widget.move case final move?)
+                          if (_moves.isNotEmpty)
                             LayoutId(
                               id: _PanelPart.move,
-                              child: _PanelAction(
-                                key: ruhMoveButtonKey,
-                                icon: move.icon,
-                                label: move.label,
-                                detail: move.detail,
-                                metrics: metrics,
-                                focusNode: _moveNode,
-                                autofocus: firstButton == _moveNode,
-                                onKeyEvent: _buttonKey,
-                                onPressed: () => unawaited(_move()),
+                              child: Column(
+                                children: [
+                                  for (final (index, move)
+                                      in _moves.indexed) ...[
+                                    if (index > 0)
+                                      SizedBox(
+                                        height: px(_PanelBodyLayout._rowGap),
+                                      ),
+                                    _PanelAction(
+                                      key: index == 0
+                                          ? ruhMoveButtonKey
+                                          : ruhSecondMoveButtonKey,
+                                      icon: move.icon,
+                                      label: move.label,
+                                      detail: move.detail,
+                                      metrics: metrics,
+                                      focusNode: _moveNodes[index],
+                                      autofocus:
+                                          firstButton == _moveNodes[index],
+                                      onKeyEvent: _buttonKey,
+                                      onPressed: () => unawaited(_move(move)),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                         ],
@@ -941,6 +1007,7 @@ enum _PanelPart {
   title,
   details,
   note,
+  play,
   watch,
   trailer,
   ruh,
@@ -952,6 +1019,7 @@ enum _PanelPart {
 
 /// The buttons, top to bottom, as the layout stacks them.
 const _buttonParts = [
+  _PanelPart.play,
   _PanelPart.watch,
   _PanelPart.trailer,
   _PanelPart.ruh,

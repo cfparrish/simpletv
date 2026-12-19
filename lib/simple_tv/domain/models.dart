@@ -14,7 +14,16 @@ enum HomeDestination { forYou, newArrivals, apps }
 
 enum LoadState { loading, ready, empty, error }
 
-enum LocalDisposition { finished, caughtUp, gaveUp, hidden }
+/// Where a card in Finished or moved on came from. Stored by name.
+/// - [finished]: a movie seen at its end.
+/// - [caughtUp]: a show whose last episode was seen at its end, and no
+///   other episode followed.
+/// - [gaveUp]: moved on, by the viewer's own move, or a short start a
+///   week old.
+/// - [hidden]: removed by the viewer; on no row until its app lists
+///   something new for it.
+/// - [stopped]: its app stopped listing it before the end.
+enum LocalDisposition { finished, caughtUp, gaveUp, hidden, stopped }
 
 enum ProgramContentType {
   movie,
@@ -81,6 +90,7 @@ class ContinueWatchingItem {
     this.contentType = ProgramContentType.unknown,
     this.seasonNumber,
     this.episodeNumber,
+    this.kept = false,
   });
 
   final String id;
@@ -100,10 +110,38 @@ class ContinueWatchingItem {
   final int? seasonNumber;
   final int? episodeNumber;
 
+  /// Simple TV holds this card although its app no longer lists it: the
+  /// app dropped it less than a day ago, or the viewer brought it back
+  /// from Finished. It plays the link the app last gave.
+  final bool kept;
+
   bool get isEpisode =>
       contentType == ProgramContentType.tvEpisode ||
       seasonNumber != null ||
       episodeNumber != null;
+
+  /// A row for a show: an episode, or a season or series row.
+  bool get isEpisodic =>
+      isEpisode ||
+      contentType == ProgramContentType.tvSeason ||
+      contentType == ProgramContentType.tvSeries;
+
+  /// Which title this is, for [sameTitle] in the data layer.
+  ({String id, String? package, String title, bool episodic}) get identity =>
+      (
+        id: id,
+        package: providerPackageName,
+        title: title,
+        episodic: isEpisodic,
+      );
+
+  /// Which episode of its show this row is; see [episodeKeyOf].
+  String get episodeKey => episodeKeyOf(
+        id: id,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        episodeTitle: episodeTitle,
+      );
 
   double? get progress {
     final total = duration?.inMilliseconds ?? 0;
@@ -113,12 +151,18 @@ class ContinueWatchingItem {
   }
 
   ContinueWatchingItem copyWithArtwork(ArtworkReference value) =>
+      _copy(artwork: value);
+
+  /// This card as one Simple TV holds; see [kept].
+  ContinueWatchingItem asKept() => _copy(kept: true);
+
+  ContinueWatchingItem _copy({ArtworkReference? artwork, bool? kept}) =>
       ContinueWatchingItem(
         id: id,
         providerName: providerName,
         title: title,
         playbackIntent: playbackIntent,
-        artwork: value,
+        artwork: artwork ?? this.artwork,
         episodeTitle: episodeTitle,
         position: position,
         duration: duration,
@@ -130,7 +174,41 @@ class ContinueWatchingItem {
         contentType: contentType,
         seasonNumber: seasonNumber,
         episodeNumber: episodeNumber,
+        kept: kept ?? this.kept,
       );
+}
+
+/// `S2 · E5`, or the episode's name when the app gives no numbers; null when
+/// neither is known.
+String? episodeLabel({
+  int? seasonNumber,
+  int? episodeNumber,
+  String? episodeTitle,
+}) {
+  if (seasonNumber != null && episodeNumber != null) {
+    return 'S$seasonNumber · E$episodeNumber';
+  }
+  final name = episodeTitle?.trim();
+  return name == null || name.isEmpty ? null : name;
+}
+
+/// Which episode of its show a row is: its season and episode numbers, else
+/// its episode's name, else (an app that names neither) the row itself.
+String episodeKeyOf({
+  required String id,
+  int? seasonNumber,
+  int? episodeNumber,
+  String? episodeTitle,
+}) {
+  if (seasonNumber != null || episodeNumber != null) {
+    return 's${seasonNumber ?? 0}e${episodeNumber ?? 0}';
+  }
+  final name = episodeTitle
+      ?.toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+      .trim();
+  if (name != null && name.isNotEmpty) return 'name:$name';
+  return 'row:$id';
 }
 
 @immutable
@@ -242,6 +320,10 @@ class AppChoice {
   final List<InstalledApp> others;
 }
 
+/// A card in Finished or moved on. It keeps the row as its app last listed
+/// it (the episode, where it stopped, the app's link), so it can be played
+/// from there and brought back to Continue Watching as it was. Entries
+/// stored before the row was kept have only the name, the link and the art.
 @immutable
 class CompletedItem {
   const CompletedItem({
@@ -252,9 +334,19 @@ class CompletedItem {
     required this.artwork,
     required this.disposition,
     this.providerPackageName,
-    this.suppressesContinueWatching = true,
+    this.byViewer = true,
     this.recordedAt,
     this.contentType = ProgramContentType.unknown,
+    this.episodeTitle,
+    this.seasonNumber,
+    this.episodeNumber,
+    this.position,
+    this.duration,
+    this.description,
+    this.contentId,
+    this.lastEngagementTime,
+    this.listed,
+    this.seenEpisodes = const [],
   });
 
   final String id;
@@ -264,21 +356,105 @@ class CompletedItem {
   final ArtworkReference artwork;
   final LocalDisposition disposition;
   final String? providerPackageName;
-  final bool suppressesContinueWatching;
+
+  /// The viewer moved it here (or removed it); otherwise Simple TV did,
+  /// and the entry counts towards the bound on automatic entries.
+  final bool byViewer;
   final DateTime? recordedAt;
   final ProgramContentType contentType;
+  final String? episodeTitle;
+  final int? seasonNumber;
+  final int? episodeNumber;
+  final Duration? position;
+  final Duration? duration;
+  final String? description;
+  final String? contentId;
+  final DateTime? lastEngagementTime;
 
-  CompletedItem copyWithArtwork(ArtworkReference value) => CompletedItem(
+  /// Whether its app still listed the row when last looked at: true when
+  /// the card moved while the app listed it, false once the app has
+  /// dropped it. Null for an entry stored before this was kept.
+  final bool? listed;
+
+  /// The episodes of the show its app listed when the card moved; another
+  /// one showing up is something new, and brings the card back.
+  final List<String> seenEpisodes;
+
+  bool get isEpisodic =>
+      contentType == ProgramContentType.tvEpisode ||
+      contentType == ProgramContentType.tvSeason ||
+      contentType == ProgramContentType.tvSeries ||
+      seasonNumber != null ||
+      episodeNumber != null;
+
+  /// Which title this is, for [sameTitle] in the data layer.
+  ({String id, String? package, String title, bool episodic}) get identity =>
+      (
+        id: id,
+        package: providerPackageName,
+        title: title,
+        episodic: isEpisodic,
+      );
+
+  String get episodeKey => episodeKeyOf(
+        id: id,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        episodeTitle: episodeTitle,
+      );
+
+  /// The card it was in Continue Watching, for the move back.
+  ContinueWatchingItem asContinueItem() => ContinueWatchingItem(
+        id: id,
+        providerName: providerName,
+        providerPackageName: providerPackageName,
+        title: title,
+        episodeTitle: episodeTitle,
+        playbackIntent: playbackIntent,
+        artwork: artwork,
+        position: position,
+        duration: duration,
+        lastEngagementTime: lastEngagementTime,
+        description: description,
+        contentId: contentId,
+        contentType: contentType,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+      );
+
+  CompletedItem copyWithArtwork(ArtworkReference value) =>
+      copyWith(artwork: value);
+
+  CompletedItem copyWith({
+    ArtworkReference? artwork,
+    LocalDisposition? disposition,
+    bool? byViewer,
+    bool? listed,
+    List<String>? seenEpisodes,
+    Duration? position,
+    Duration? duration,
+  }) =>
+      CompletedItem(
         id: id,
         providerName: providerName,
         title: title,
         playbackIntent: playbackIntent,
-        artwork: value,
-        disposition: disposition,
+        artwork: artwork ?? this.artwork,
+        disposition: disposition ?? this.disposition,
         providerPackageName: providerPackageName,
-        suppressesContinueWatching: suppressesContinueWatching,
+        byViewer: byViewer ?? this.byViewer,
         recordedAt: recordedAt,
         contentType: contentType,
+        episodeTitle: episodeTitle,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        position: position ?? this.position,
+        duration: duration ?? this.duration,
+        description: description,
+        contentId: contentId,
+        lastEngagementTime: lastEngagementTime,
+        listed: listed ?? this.listed,
+        seenEpisodes: seenEpisodes ?? this.seenEpisodes,
       );
 }
 

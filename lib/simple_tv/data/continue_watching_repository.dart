@@ -11,7 +11,8 @@ import 'android_platform_bridge.dart';
 import 'provider_rows.dart';
 import 'service_catalog.dart';
 
-/// Continue Watching from Android's Watch Next rows, ranked by meaningful
+/// Continue Watching from Android's Watch Next rows, plus the cards Simple
+/// TV holds after their apps dropped them ([kept]), ranked by meaningful
 /// recency: the newest of the provider's engagement time and a
 /// bounded, launcher-local record of real activity.
 class AndroidContinueWatchingRepository implements ContinueWatchingRepository {
@@ -19,17 +20,18 @@ class AndroidContinueWatchingRepository implements ContinueWatchingRepository {
     this.bridge,
     this.catalog, {
     this.preferences,
+    this.kept,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
   static const _activityKey = 'simple_tv.continue_activity.v1';
   static const _activityLimit = 160;
-  static const _accidentalStartLimit = Duration(minutes: 2);
   static const _meaningfulAdvance = Duration(seconds: 5);
 
   final AndroidPlatformBridge bridge;
   final ServiceCatalog catalog;
   final SharedPreferences? preferences;
+  final KeptCards? kept;
   final DateTime Function() _clock;
 
   @override
@@ -38,7 +40,7 @@ class AndroidContinueWatchingRepository implements ContinueWatchingRepository {
       final rows = await bridge.getWatchNextPrograms(
         catalog.configuredPackages,
       );
-      final items = <ContinueWatchingItem>[];
+      final listed = <ContinueWatchingItem>[];
       final seen = <String>{};
       for (final row in rows) {
         final item = watchNextItemFromRow(row);
@@ -47,9 +49,16 @@ class AndroidContinueWatchingRepository implements ContinueWatchingRepository {
             item.kind == WatchNextKind.unknown) {
           continue;
         }
-        if (!seen.add(item.id) || _isAccidentalStart(item)) continue;
-        items.add(item);
+        if (seen.add(item.id)) listed.add(item);
       }
+      final keptCards = await kept?.keptCards(listed) ?? KeptCardsView.empty;
+      final items = <ContinueWatchingItem>[
+        for (final item in listed)
+          if (!isShortStart(item) || keptCards.showAnyway.contains(item.id))
+            item,
+        for (final item in keptCards.items)
+          if (seen.add(item.id)) item,
+      ];
       final activity = _loadActivity();
       final now = _clock().toUtc();
       var activityChanged = false;
@@ -111,17 +120,6 @@ class AndroidContinueWatchingRepository implements ContinueWatchingRepository {
       activityAt: _clock().toUtc(),
     );
     await _saveActivity(activity);
-  }
-
-  bool _isAccidentalStart(ContinueWatchingItem item) {
-    final position = item.position;
-    if (item.kind != WatchNextKind.continueWatching ||
-        position == null ||
-        position >= _accidentalStartLimit) {
-      return false;
-    }
-    if (item.contentType == ProgramContentType.movie) return true;
-    return item.isEpisode && item.seasonNumber == 1 && item.episodeNumber == 1;
   }
 
   DateTime _sortTime(

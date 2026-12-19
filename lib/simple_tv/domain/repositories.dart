@@ -3,7 +3,7 @@
  * Licensed under GPL-3.0-or-later.
  */
 
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 
 import '../ruh/ruh_shelves_repository.dart';
 import 'models.dart';
@@ -46,20 +46,61 @@ abstract interface class AppIconSource {
 abstract interface class LocalHistoryRepository {
   Future<List<CompletedItem>> loadItems();
 
+  /// Puts [item] first in Finished or moved on. [listed] says whether its
+  /// app lists the row now; [seenEpisodes] are the show's episodes the
+  /// app lists now (see [CompletedItem.seenEpisodes]).
   Future<void> saveDisposition(
     ContinueWatchingItem item,
     LocalDisposition disposition, {
-    bool suppressesContinueWatching = true,
+    bool byViewer = true,
     DateTime? recordedAt,
+    bool listed = true,
+    List<String> seenEpisodes = const [],
   });
 
+  /// Replaces the whole history, in order (the tracker's pass).
+  Future<void> saveItems(List<CompletedItem> items);
+
   Future<void> remove(String id);
+
+  /// The viewer's Remove: the card leaves Finished and stays off Continue
+  /// Watching until its app lists something new for it.
+  Future<void> hide(String id);
 
   Future<void> clearLegacyAutomaticItems();
 }
 
 abstract interface class DeviceHistoryTracker {
+  /// Decides what has moved, with the launcher in front.
   Future<void> reconcile();
+
+  /// While another app is in front: notes where the apps' rows have got
+  /// to, and decides nothing.
+  Future<void> observe();
+
+  /// The viewer's move back to Continue Watching for a Finished card,
+  /// already taken out of the history. [listed]: its app lists the row
+  /// now; otherwise Simple TV holds the card until the app lists the title
+  /// again or the viewer moves it.
+  Future<void> bringBack(ContinueWatchingItem item, {required bool listed});
+}
+
+/// The cards Simple TV holds in Continue Watching beyond the apps' rows.
+abstract interface class KeptCards {
+  /// Given every row the apps list now: the cards to add, and the listed
+  /// rows to show even though they look like short starts (the viewer
+  /// brought them back).
+  Future<KeptCardsView> keptCards(List<ContinueWatchingItem> listed);
+}
+
+@immutable
+class KeptCardsView {
+  const KeptCardsView({this.items = const [], this.showAnyway = const {}});
+
+  static const empty = KeptCardsView();
+
+  final List<ContinueWatchingItem> items;
+  final Set<String> showAnyway;
 }
 
 abstract interface class ArtworkRepository {

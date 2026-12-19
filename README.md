@@ -10,7 +10,8 @@ It replaces the busy Google TV home screen with three pages you move between
 with the remote:
 
 - **For You**: Continue Watching from your apps, your apps as circles (like
-  Google TV's apps row), and the shows you have finished or moved on from.
+  Google TV's apps row), and the shows you have finished or moved on from,
+  each with Play, Move back and Remove.
 - **New**: new seasons of what you watch, and the rows of new and popular
   titles your video apps publish.
 - **Apps**: every app you chose, six to a row.

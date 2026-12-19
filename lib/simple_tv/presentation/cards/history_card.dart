@@ -72,7 +72,7 @@ class HistoryCard extends StatelessWidget {
                   ),
                   SizedBox(height: metrics.px(2)),
                   Text(
-                    _dispositionLabel(item.disposition),
+                    label(item),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: tvText(
@@ -88,13 +88,43 @@ class HistoryCard extends StatelessWidget {
         ),
       );
 
-  static String _dispositionLabel(LocalDisposition disposition) =>
-      switch (disposition) {
-        LocalDisposition.finished => 'Finished',
-        LocalDisposition.caughtUp => 'Caught up',
-        LocalDisposition.gaveUp => 'Moved on',
-        LocalDisposition.hidden => 'Hidden',
-      };
+  /// The line under the card's title: how it got here, and for one its app
+  /// dropped before the end, where it stopped.
+  static String label(CompletedItem item) {
+    final episode = item.isEpisodic
+        ? episodeLabel(
+            seasonNumber: item.seasonNumber,
+            episodeNumber: item.episodeNumber,
+            episodeTitle: item.episodeTitle,
+          )
+        : null;
+    return switch (item.disposition) {
+      LocalDisposition.finished => 'Finished',
+      LocalDisposition.caughtUp => 'Caught up',
+      LocalDisposition.gaveUp =>
+        episode == null ? 'Moved on' : 'Moved on at $episode',
+      LocalDisposition.stopped => switch ((episode, _timeLeft(item))) {
+          (final episode?, _) => 'Stopped at $episode',
+          (null, final left?) => 'Stopped with $left left',
+          (null, null) => 'Stopped partway',
+        },
+      LocalDisposition.hidden => 'Hidden',
+    };
+  }
+
+  static String? _timeLeft(CompletedItem item) {
+    final position = item.position;
+    final duration = item.duration;
+    if (position == null || duration == null || duration <= position) {
+      return null;
+    }
+    final minutes = (duration - position).inMinutes;
+    if (minutes <= 0) return null;
+    if (minutes < 60) return '$minutes min';
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    return rest == 0 ? '$hours h' : '$hours h $rest min';
+  }
 }
 
 class _CardScrim extends StatelessWidget {

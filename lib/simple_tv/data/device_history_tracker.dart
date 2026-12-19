@@ -7,15 +7,39 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../domain/models.dart';
 import '../domain/repositories.dart';
+import '../ruh/ruh_title_match.dart' show sameTitle;
 import 'android_platform_bridge.dart';
-import 'local_history_repository.dart';
 import 'provider_rows.dart';
 
-/// Turns Watch Next rows appearing and disappearing into history entries:
-/// a movie at ninety percent is finished at once; a row that
-/// stays missing through the confirmation window is classified; a bulk
-/// disappearance is held as a likely profile or provider reset.
-class SharedPreferencesDeviceHistoryTracker implements DeviceHistoryTracker {
+/// Decides what moves between Continue Watching and Finished or moved on.
+/// Simple TV never sees what is watched, only the Watch Next rows the apps
+/// publish, so it decides from those, and a card is in one row at a time:
+///
+/// - A movie its app still lists at [listedFinishLine] or more is Finished
+///   at once (a pause short of that is not an ending).
+/// - A row its app stops listing stays in Continue Watching, held by Simple
+///   TV, for [dropWait], since apps drop a finished episode before they add
+///   the next and drop and re-add rows. Then it moves: a movie last seen at
+///   [droppedFinishLine] or more is Finished at once (the app dropping it
+///   says it ended), a show whose last episode was seen there is Caught up,
+///   and anything else Stopped where it was.
+/// - A short start ([isShortStart]) stays out of Continue Watching, and
+///   counts as moved on [shortStartWait] after it was first seen, unless it
+///   is watched further.
+/// - Nothing moves when the same title is listed under another row, or
+///   when an app's rows vanish together (a sign-out, a profile switch).
+/// - A card in Finished goes back to Continue Watching as soon as its app
+///   lists something new for it: another episode, the title again after the
+///   app dropped it, or the title played on (its position moved by
+///   [playedAgain], short of the end). That holds for the viewer's own moves
+///   and Removes too.
+///
+/// While another app is in front, [observe] notes where the rows have got
+/// to without deciding anything, so a title watched to its end is judged by
+/// how far it got rather than by where it was when the launcher last
+/// looked.
+class SharedPreferencesDeviceHistoryTracker
+    implements DeviceHistoryTracker, KeptCards {
   SharedPreferencesDeviceHistoryTracker(
     this.bridge,
     this.preferences,
@@ -23,13 +47,23 @@ class SharedPreferencesDeviceHistoryTracker implements DeviceHistoryTracker {
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
+  static const listedFinishLine = 0.95;
+  static const droppedFinishLine = 0.9;
+  static const dropWait = Duration(hours: 24);
+  static const shortStartWait = Duration(days: 7);
+  static const playedAgain = Duration(seconds: 30);
+
   static const _observationsKey = 'simple_tv.device_watch_history.v1';
   static const _semanticsMigrationKey =
       'simple_tv.device_watch_history.movie_and_series_v2';
-  static const _missingConfirmationDelay = Duration(minutes: 5);
+  static const _keptCardsMigrationKey =
+      'simple_tv.device_watch_history.kept_cards_v3';
+  // The rows the viewer took out of history, which an earlier version kept
+  // so its tracker would not archive them again while their app listed
+  // them. Each entry now says whether its app lists it.
+  static const _retiredRemovedKey = 'simple_tv.local_history_removed.v1';
   static const _observationMaxAge = Duration(days: 180);
   static const _observationLimit = 300;
-  static const _finishedThreshold = 0.9;
   // How long a bulk disappearance (a profile switch, a provider reset) is
   // given to undo itself before the rows it took are forgotten.
   static const _resetHoldMaxAge = Duration(days: 7);
@@ -41,21 +75,370 @@ class SharedPreferencesDeviceHistoryTracker implements DeviceHistoryTracker {
 
   @override
   Future<void> reconcile() async {
+    final legacyBroughtBack = await _migrate();
+    final current = await _readRows();
+    if (current == null) return;
+    final listed = current.values.toList(growable: false);
+    final now = _clock().toUtc();
+    final previous = _loadObservations();
+
+    // Finished cards whose apps list something new for them go back. The
+    // rows that brought them back show in Continue Watching even when they
+    // look like short starts: the title was played again.
+    final entries = <CompletedItem>[];
+    final returnedIds = <String>{};
+    var historyChanged = false;
+    for (final entry in await history.loadItems()) {
+      final matches = [
+        for (final item in listed)
+          if (sameTitle(entry.identity, item)) item,
+      ];
+      final judged = _judge(entry, matches);
+      if (!identical(judged, entry)) historyChanged = true;
+      if (judged != null) {
+        entries.add(judged);
+      } else {
+        returnedIds.addAll(matches.map((item) => item.id));
+      }
+    }
+    if (historyChanged) await history.saveItems(entries);
+    final archivedIds = {for (final entry in entries) entry.id};
+
+    bool exempt(String id) {
+      final old = previous[id];
+      return legacyBroughtBack.contains(id) ||
+          returnedIds.contains(id) ||
+          (old != null && (old.broughtBack || old.restored || old.returned));
+    }
+
+    // A row Continue Watching shows, which carries its title on.
+    bool carries(ContinueWatchingItem row) =>
+        !archivedIds.contains(row.id) && (!isShortStart(row) || exempt(row.id));
+
+    Future<void> archive(
+      ContinueWatchingItem item,
+      LocalDisposition disposition, {
+      required bool listedNow,
+    }) async {
+      // One card per title: an entry already there for the same title gives
+      // way, and the new one stays off the row if that one was removed.
+      final same = [
+        for (final entry in entries)
+          if (sameTitle(entry.identity, item)) entry,
+      ];
+      final removed =
+          same.any((entry) => entry.disposition == LocalDisposition.hidden);
+      if (same.isNotEmpty) {
+        entries.removeWhere(same.contains);
+        archivedIds.removeAll(same.map((entry) => entry.id));
+        await history.saveItems(entries);
+      }
+      await history.saveDisposition(
+        item,
+        removed ? LocalDisposition.hidden : disposition,
+        byViewer: removed,
+        recordedAt: now,
+        listed: listedNow,
+        seenEpisodes: [
+          for (final other in listed)
+            if (sameTitle(item.identity, other)) other.episodeKey,
+        ],
+      );
+      entries
+        ..clear()
+        ..addAll(await history.loadItems());
+      archivedIds
+        ..clear()
+        ..addAll(entries.map((entry) => entry.id));
+    }
+
+    final next = <String, _ObservedWatchNext>{};
+    for (final item in listed) {
+      if (archivedIds.contains(item.id)) continue;
+      final old = previous[item.id];
+      final firstSeenAt = old?.firstSeenAt ?? now;
+      // A card the viewer brought back is left where they put it while its
+      // app lists it.
+      final broughtBack = legacyBroughtBack.contains(item.id) ||
+          (old != null && (old.broughtBack || old.restored));
+      final returned = returnedIds.contains(item.id) || (old?.returned ?? false);
+      if (!broughtBack) {
+        if (item.contentType == ProgramContentType.movie &&
+            (item.progress ?? 0) >= listedFinishLine) {
+          await archive(item, LocalDisposition.finished, listedNow: true);
+          continue;
+        }
+        if (!returned &&
+            isShortStart(item) &&
+            now.difference(firstSeenAt) >= shortStartWait) {
+          await archive(item, LocalDisposition.gaveUp, listedNow: true);
+          continue;
+        }
+      }
+      next[item.id] = _ObservedWatchNext(
+        item: item,
+        firstSeenAt: firstSeenAt,
+        lastSeenAt: now,
+        broughtBack: broughtBack,
+        returned: returned,
+      );
+    }
+
+    final counts = _ProviderCounts(previous.values, listed);
+    for (final entry in previous.entries) {
+      final old = entry.value;
+      final item = old.item;
+      if (current.containsKey(entry.key) || archivedIds.contains(entry.key)) {
+        continue;
+      }
+      // Listed under another row Continue Watching shows: that row carries
+      // the title on.
+      if (listed.any(
+        (other) => carries(other) && sameTitle(item.identity, other),
+      )) {
+        continue;
+      }
+      if (old.restored) {
+        next[entry.key] = old.seenAt(now);
+        continue;
+      }
+      if (old.lastSeenAt.isBefore(now.subtract(_observationMaxAge))) continue;
+      // Rows held through a bulk disappearance that have not come back
+      // within the grace period are dropped without an archive entry: their
+      // fate is unknown.
+      if (old.heldSince case final heldSince?) {
+        if (now.difference(heldSince) < _resetHoldMaxAge) {
+          next[entry.key] = old;
+        }
+        continue;
+      }
+      // Only a row that has just gone can be part of a reset; one already
+      // missing keeps its own count.
+      if (old.firstMissingAt == null && counts.lookLikeAReset(item)) {
+        next[entry.key] = old.held(now);
+        continue;
+      }
+
+      final firstMissingAt = old.firstMissingAt ?? now;
+      final waited = old.firstMissingAt != null &&
+          !now.difference(firstMissingAt).isNegative &&
+          now.difference(firstMissingAt) >= dropWait;
+      final atEnd = (item.progress ?? 0) >= droppedFinishLine;
+      if (isShortStart(item)) {
+        if (now.difference(old.firstSeenAt) >= shortStartWait) {
+          await archive(item, LocalDisposition.gaveUp, listedNow: false);
+        } else {
+          next[entry.key] = old.missingSince(firstMissingAt);
+        }
+      } else if (item.contentType == ProgramContentType.movie) {
+        if (atEnd) {
+          await archive(item, LocalDisposition.finished, listedNow: false);
+        } else if (waited) {
+          await archive(item, LocalDisposition.stopped, listedNow: false);
+        } else {
+          next[entry.key] = old.missingSince(firstMissingAt);
+        }
+      } else if (item.isEpisodic) {
+        if (waited) {
+          await archive(
+            item,
+            atEnd ? LocalDisposition.caughtUp : LocalDisposition.stopped,
+            listedNow: false,
+          );
+        } else {
+          next[entry.key] = old.missingSince(firstMissingAt);
+        }
+      }
+      // Any other row (a clip, a channel, a row naming no kind) leaves with
+      // its app's row.
+    }
+
+    await _saveObservations(next.values);
+  }
+
+  /// [entry] as it stays in Finished, or null when it leaves: it goes back
+  /// to Continue Watching, or it was removed and its app no longer lists
+  /// it, so there is nothing left to keep off.
+  CompletedItem? _judge(
+    CompletedItem entry,
+    List<ContinueWatchingItem> matches,
+  ) {
+    if (matches.isEmpty) {
+      if (entry.disposition == LocalDisposition.hidden) return null;
+      return entry.listed == false ? entry : entry.copyWith(listed: false);
+    }
+    if (entry.listed == null) {
+      // Stored before entries kept their row. Simple TV's own guesses are
+      // made again from the row the app lists now; the viewer's moves take
+      // that row as where they stood.
+      if (!entry.byViewer) return null;
+      final same = matches.firstWhere(
+        (item) => item.id == entry.id,
+        orElse: () => matches.first,
+      );
+      return entry.copyWith(
+        listed: true,
+        seenEpisodes: [for (final item in matches) item.episodeKey],
+        position: same.position,
+        duration: same.duration,
+      );
+    }
+    if (_somethingNew(entry, matches)) return null;
+    // A movie moved on or stopped that its app now lists at its end was
+    // watched to the end.
+    if (!entry.isEpisodic &&
+        (entry.disposition == LocalDisposition.gaveUp ||
+            entry.disposition == LocalDisposition.stopped) &&
+        matches.any(_atListedEnd)) {
+      return entry.copyWith(
+        disposition: LocalDisposition.finished,
+        listed: true,
+      );
+    }
+    return entry.listed == true ? entry : entry.copyWith(listed: true);
+  }
+
+  bool _somethingNew(CompletedItem entry, List<ContinueWatchingItem> matches) {
+    if (entry.isEpisodic) {
+      final seen = {entry.episodeKey, ...entry.seenEpisodes};
+      if (matches.any((item) => !seen.contains(item.episodeKey))) return true;
+    }
+    final same = entry.isEpisodic
+        ? matches.where((item) => item.episodeKey == entry.episodeKey).toList()
+        : matches;
+    if (entry.listed == false) {
+      // Listed again after its app dropped it. A finished movie that comes
+      // back still at its end has not been watched again.
+      return !(entry.disposition == LocalDisposition.finished &&
+          same.isNotEmpty &&
+          same.every(_atListedEnd));
+    }
+    for (final item in same) {
+      if (_atListedEnd(item)) continue;
+      final before = entry.position;
+      final after = item.position;
+      if (before == null || after == null) continue;
+      if ((after - before).abs() >= playedAgain) return true;
+    }
+    return false;
+  }
+
+  static bool _atListedEnd(ContinueWatchingItem item) =>
+      (item.progress ?? 0) >= listedFinishLine;
+
+  @override
+  Future<void> observe() async {
+    final legacyBroughtBack = await _migrate();
+    final current = await _readRows();
+    if (current == null) return;
+    final now = _clock().toUtc();
+    final archivedIds = {
+      for (final entry in await history.loadItems()) entry.id,
+    };
+    final observations = _loadObservations();
+    for (final item in current.values) {
+      if (archivedIds.contains(item.id)) continue;
+      final old = observations[item.id];
+      observations[item.id] = _ObservedWatchNext(
+        item: item,
+        firstSeenAt: old?.firstSeenAt ?? now,
+        lastSeenAt: now,
+        broughtBack: legacyBroughtBack.contains(item.id) ||
+            (old != null && (old.broughtBack || old.restored)),
+        returned: old?.returned ?? false,
+      );
+    }
+    await _saveObservations(observations.values);
+  }
+
+  @override
+  Future<void> bringBack(
+    ContinueWatchingItem item, {
+    required bool listed,
+  }) async {
+    final now = _clock().toUtc();
+    final observations = _loadObservations();
+    observations[item.id] = _ObservedWatchNext(
+      item: item,
+      firstSeenAt: observations[item.id]?.firstSeenAt ?? now,
+      lastSeenAt: now,
+      broughtBack: listed,
+      restored: !listed,
+    );
+    await _saveObservations(observations.values);
+  }
+
+  @override
+  Future<KeptCardsView> keptCards(List<ContinueWatchingItem> listed) async {
+    final observations = _loadObservations();
+    if (observations.isEmpty) return KeptCardsView.empty;
+    final listedIds = {for (final item in listed) item.id};
+    final archivedIds = {
+      for (final entry in await history.loadItems()) entry.id,
+    };
+    bool exempt(String id) => switch (observations[id]) {
+          final old? => old.broughtBack || old.restored || old.returned,
+          null => false,
+        };
+    // A listed row Continue Watching shows, which carries its title on.
+    bool carries(ContinueWatchingItem row) =>
+        !archivedIds.contains(row.id) && (!isShortStart(row) || exempt(row.id));
+    final counts = _ProviderCounts(observations.values, listed);
+    final items = <ContinueWatchingItem>[];
+    final showAnyway = <String>{};
+    for (final observation in observations.values) {
+      final item = observation.item;
+      if (listedIds.contains(item.id)) {
+        if (exempt(item.id)) showAnyway.add(item.id);
+        continue;
+      }
+      if (listed.any(
+        (other) => carries(other) && sameTitle(item.identity, other),
+      )) {
+        continue;
+      }
+      final shown = switch (observation) {
+        _ when observation.restored => true,
+        _ when observation.heldSince != null => false,
+        _ when observation.firstMissingAt == null &&
+                counts.lookLikeAReset(item) =>
+          false,
+        _ when isShortStart(item) => false,
+        _ when item.contentType == ProgramContentType.movie =>
+          (item.progress ?? 0) < droppedFinishLine,
+        _ => item.isEpisodic,
+      };
+      if (shown) items.add(item.asKept());
+    }
+    return KeptCardsView(items: items, showAnyway: showAnyway);
+  }
+
+  /// Brings stored data up to date; answers the rows an earlier version
+  /// had been told the viewer took out of history, once, so the pass that
+  /// follows marks them brought back.
+  Future<Set<String>> _migrate() async {
     if (preferences.getBool(_semanticsMigrationKey) != true) {
       await history.clearLegacyAutomaticItems();
       await preferences.remove(_observationsKey);
       await preferences.setBool(_semanticsMigrationKey, true);
     }
+    if (preferences.getBool(_keptCardsMigrationKey) == true) return const {};
+    final removed = {
+      ...?preferences.getStringList(_retiredRemovedKey),
+    };
+    await preferences.remove(_retiredRemovedKey);
+    await preferences.setBool(_keptCardsMigrationKey, true);
+    return removed;
+  }
 
+  /// The rows the apps list now, by id; null when the TV would not say.
+  Future<Map<String, ContinueWatchingItem>?> _readRows() async {
     final List<Map<String, Object?>> rows;
     try {
       rows = await bridge.getDeviceWatchNextPrograms();
     } on PlatformException {
-      return;
+      return null;
     }
-
-    final now = _clock().toUtc();
-    final previous = _loadObservations();
     final current = <String, ContinueWatchingItem>{};
     for (final row in rows) {
       final item = watchNextItemFromRow(row);
@@ -66,137 +449,7 @@ class SharedPreferencesDeviceHistoryTracker implements DeviceHistoryTracker {
       }
       current[item.id] = item;
     }
-
-    final completed = (await history.loadItems()).toList(growable: false);
-    final selfRemoved = <String>{};
-    for (final archived in completed) {
-      if (archived.disposition != LocalDisposition.caughtUp) continue;
-      final seriesReturned = current.values.any(
-        (item) => item.isEpisode && _sameSeries(archived, item),
-      );
-      if (seriesReturned) {
-        await history.remove(archived.id);
-        selfRemoved.add(archived.id);
-      }
-    }
-    final completedIds =
-        (await history.loadItems()).map((item) => item.id).toSet();
-    // Rows the viewer removed from history. Archiving one again while the
-    // provider still publishes it would undo the removal on every pass, so
-    // such a row is left alone until the provider drops it; a later return
-    // of the row is a new viewing. The tracker's own removals above are not
-    // the viewer's and must not shadow a row that came back.
-    final removedBefore = loadRemovedHistoryIds(preferences);
-    final removed = removedBefore.toSet()
-      ..removeAll(selfRemoved)
-      ..retainWhere(current.containsKey);
-    if (removed.length != removedBefore.length) {
-      await saveRemovedHistoryIds(preferences, removed);
-    }
-
-    final previousProviderCounts = <String, int>{};
-    for (final observation in previous.values) {
-      final packageName = observation.item.providerPackageName ?? '';
-      previousProviderCounts[packageName] =
-          (previousProviderCounts[packageName] ?? 0) + 1;
-    }
-    final currentProviderCounts = <String, int>{};
-    for (final item in current.values) {
-      final packageName = item.providerPackageName ?? '';
-      currentProviderCounts[packageName] =
-          (currentProviderCounts[packageName] ?? 0) + 1;
-    }
-
-    final next = <String, _ObservedWatchNext>{};
-    for (final item in current.values) {
-      if (completedIds.contains(item.id) || removed.contains(item.id)) {
-        continue;
-      }
-      if (item.contentType == ProgramContentType.movie &&
-          (item.progress ?? 0) >= _finishedThreshold) {
-        await history.saveDisposition(
-          item,
-          LocalDisposition.finished,
-          suppressesContinueWatching: false,
-          recordedAt: now,
-        );
-        completedIds.add(item.id);
-        continue;
-      }
-      final old = previous[item.id];
-      next[item.id] = _ObservedWatchNext(
-        item: item,
-        firstSeenAt: old?.firstSeenAt ?? now,
-        lastSeenAt: now,
-      );
-    }
-
-    for (final entry in previous.entries) {
-      if (current.containsKey(entry.key) || completedIds.contains(entry.key)) {
-        continue;
-      }
-      final old = entry.value;
-      if (old.lastSeenAt.isBefore(now.subtract(_observationMaxAge))) continue;
-      final packageName = old.item.providerPackageName ?? '';
-      final before = previousProviderCounts[packageName] ?? 0;
-      final after = currentProviderCounts[packageName] ?? 0;
-      final looksLikeProfileOrProviderReset = before >= 3 && after * 2 < before;
-      if (looksLikeProfileOrProviderReset) {
-        // Held rows still count towards the provider's previous total, so a
-        // hold that never ended kept every later single disappearance for
-        // that provider looking like another reset. Rows that have not come
-        // back within the grace period are dropped without an archive entry:
-        // their fate is unknown.
-        final heldSince = old.heldSince ?? now;
-        if (now.difference(heldSince) >= _resetHoldMaxAge) continue;
-        next[entry.key] = old.withMissingReset(heldSince);
-        continue;
-      }
-
-      final firstMissingAt = old.firstMissingAt ?? now;
-      final confirmed = old.firstMissingAt != null &&
-          !now.difference(firstMissingAt).isNegative &&
-          now.difference(firstMissingAt) >= _missingConfirmationDelay;
-      if (confirmed) {
-        final watchedEnough = (old.item.progress ?? 0) >= _finishedThreshold;
-        if (old.item.isEpisode) {
-          final hasNextEpisode = current.values.any(
-            (item) => item.id != old.item.id && _sameSeries(old.item, item),
-          );
-          if (!hasNextEpisode) {
-            await history.saveDisposition(
-              old.item,
-              watchedEnough
-                  ? LocalDisposition.caughtUp
-                  : LocalDisposition.gaveUp,
-              suppressesContinueWatching: false,
-              recordedAt: now,
-            );
-            completedIds.add(entry.key);
-          }
-        } else if (old.item.contentType == ProgramContentType.movie) {
-          await history.saveDisposition(
-            old.item,
-            watchedEnough ? LocalDisposition.finished : LocalDisposition.gaveUp,
-            suppressesContinueWatching: false,
-            recordedAt: now,
-          );
-          completedIds.add(entry.key);
-        }
-      } else {
-        next[entry.key] = old.copyWithMissing(firstMissingAt);
-      }
-    }
-
-    final bounded = next.values.toList(growable: false)
-      ..sort((left, right) => right.lastSeenAt.compareTo(left.lastSeenAt));
-    await preferences.setStringList(
-      _observationsKey,
-      bounded
-          .take(_observationLimit)
-          .map(_encodeObservation)
-          .toList(growable: false),
-    );
+    return current;
   }
 
   Map<String, _ObservedWatchNext> _loadObservations() => {
@@ -206,15 +459,56 @@ class SharedPreferencesDeviceHistoryTracker implements DeviceHistoryTracker {
             observation.item.id: observation,
       };
 
-  bool _sameSeries(Object archived, ContinueWatchingItem current) {
-    final identity = switch (archived) {
-      ContinueWatchingItem item => (item.providerPackageName, item.title),
-      CompletedItem item => (item.providerPackageName, item.title),
-      _ => null,
-    };
-    if (identity == null) return false;
-    return identity.$1 == current.providerPackageName &&
-        normalizedLabel(identity.$2) == normalizedLabel(current.title);
+  Future<void> _saveObservations(Iterable<_ObservedWatchNext> observations) {
+    final bounded = observations.toList(growable: false)
+      ..sort((left, right) => right.lastSeenAt.compareTo(left.lastSeenAt));
+    return preferences.setStringList(
+      _observationsKey,
+      bounded
+          .take(_observationLimit)
+          .map(_encodeObservation)
+          .toList(growable: false),
+    );
+  }
+}
+
+/// How many rows each app had when the launcher last looked, and has now;
+/// a sharp fall is a sign-out or a profile switch, not a viewer finishing
+/// several titles at once.
+class _ProviderCounts {
+  _ProviderCounts(
+    Iterable<_ObservedWatchNext> previous,
+    Iterable<ContinueWatchingItem> current,
+  ) {
+    for (final observation in previous) {
+      // Only the rows the app listed when the launcher last looked: not a
+      // row already missing or held (which would make a later single
+      // disappearance look like another reset), and not a card the viewer
+      // brought back, which is Simple TV's.
+      if (observation.restored ||
+          observation.firstMissingAt != null ||
+          observation.heldSince != null) {
+        continue;
+      }
+      final packageName = observation.item.providerPackageName ?? '';
+      _before[packageName] = (_before[packageName] ?? 0) + 1;
+    }
+    for (final item in current) {
+      final packageName = item.providerPackageName ?? '';
+      _after[packageName] = (_after[packageName] ?? 0) + 1;
+    }
+  }
+
+  final Map<String, int> _before = {};
+  final Map<String, int> _after = {};
+
+  /// Whether [item]'s app lost every one of two or more rows at once, or
+  /// more than half of three or more.
+  bool lookLikeAReset(ContinueWatchingItem item) {
+    final packageName = item.providerPackageName ?? '';
+    final before = _before[packageName] ?? 0;
+    final after = _after[packageName] ?? 0;
+    return (before >= 2 && after == 0) || (before >= 3 && after * 2 < before);
   }
 }
 
@@ -225,6 +519,9 @@ class _ObservedWatchNext {
     required this.lastSeenAt,
     this.firstMissingAt,
     this.heldSince,
+    this.broughtBack = false,
+    this.restored = false,
+    this.returned = false,
   });
 
   final ContinueWatchingItem item;
@@ -236,14 +533,35 @@ class _ObservedWatchNext {
   /// while it is seen or missing on its own.
   final DateTime? heldSince;
 
-  _ObservedWatchNext copyWithMissing(DateTime value) => _ObservedWatchNext(
+  /// The viewer brought the card back from Finished while its app listed
+  /// it: it is not moved again while the app keeps listing it.
+  final bool broughtBack;
+
+  /// The viewer brought the card back from Finished after its app had
+  /// dropped it: Simple TV holds it in Continue Watching until the app
+  /// lists the title again or the viewer moves it.
+  final bool restored;
+
+  /// The title came back from Finished while its app lists it: the row is
+  /// shown even if it looks like a short start.
+  final bool returned;
+
+  /// A held card, kept fresh so the bound on observations keeps it.
+  _ObservedWatchNext seenAt(DateTime value) => _ObservedWatchNext(
+        item: item,
+        firstSeenAt: firstSeenAt,
+        lastSeenAt: value,
+        restored: restored,
+      );
+
+  _ObservedWatchNext missingSince(DateTime value) => _ObservedWatchNext(
         item: item,
         firstSeenAt: firstSeenAt,
         lastSeenAt: lastSeenAt,
         firstMissingAt: value,
       );
 
-  _ObservedWatchNext withMissingReset(DateTime heldSince) => _ObservedWatchNext(
+  _ObservedWatchNext held(DateTime heldSince) => _ObservedWatchNext(
         item: item,
         firstSeenAt: firstSeenAt,
         lastSeenAt: lastSeenAt,
@@ -275,6 +593,9 @@ String _encodeObservation(_ObservedWatchNext observation) => jsonEncode({
       'lastSeenAt': observation.lastSeenAt.toUtc().toIso8601String(),
       'firstMissingAt': observation.firstMissingAt?.toUtc().toIso8601String(),
       'heldSince': observation.heldSince?.toUtc().toIso8601String(),
+      if (observation.broughtBack) 'broughtBack': true,
+      if (observation.restored) 'restored': true,
+      if (observation.returned) 'returned': true,
     });
 
 _ObservedWatchNext? _decodeObservation(String source) {
@@ -305,7 +626,7 @@ _ObservedWatchNext? _decodeObservation(String source) {
           thumbnailUri: rowUri(value['thumbnail']),
           intrinsicAspectRatio: (value['ratio'] as num?)?.toDouble(),
         ),
-        position: rowDuration(value['positionMillis']),
+        position: rowDurationAllowZero(value['positionMillis']),
         duration: rowDuration(value['durationMillis']),
         kind: WatchNextKind.values.firstWhere(
           (candidate) => candidate.name == value['kind'],
@@ -325,6 +646,9 @@ _ObservedWatchNext? _decodeObservation(String source) {
       lastSeenAt: lastSeenAt,
       firstMissingAt: parsedDateTime(value['firstMissingAt']),
       heldSince: parsedDateTime(value['heldSince']),
+      broughtBack: value['broughtBack'] == true,
+      restored: value['restored'] == true,
+      returned: value['returned'] == true,
     );
   } on FormatException {
     return null;

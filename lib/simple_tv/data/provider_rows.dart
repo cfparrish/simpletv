@@ -142,6 +142,23 @@ int? leadingNumber(Object? value) {
   return match == null ? null : int.tryParse(match.group(1)!);
 }
 
+/// Under this, a movie or a show's first episode is a short start.
+const shortStartLimit = Duration(minutes: 2);
+
+/// A movie or a show's first episode played for under [shortStartLimit]:
+/// a look or a slip. Continue Watching leaves it out, and a week later it
+/// counts as moved on.
+bool isShortStart(ContinueWatchingItem item) {
+  final position = item.position;
+  if (item.kind != WatchNextKind.continueWatching ||
+      position == null ||
+      position >= shortStartLimit) {
+    return false;
+  }
+  if (item.contentType == ProgramContentType.movie) return true;
+  return item.isEpisode && item.seasonNumber == 1 && item.episodeNumber == 1;
+}
+
 String normalizedLabel(String value) =>
     value.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 
