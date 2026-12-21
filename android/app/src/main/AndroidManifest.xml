@@ -100,8 +100,9 @@
         <!--
           The optional Home button: off until the viewer turns it on
           in the TV's accessibility settings. Its configuration limits it to
-          the Home key and to window changes from Google TV's launcher; only
-          the system may bind it.
+          key filtering (Home, and the remote's renamed volume buttons for
+          the volume bar) and to window changes from Google TV's launcher;
+          only the system may bind it.
         -->
         <service
             android:name=".HomeButtonService"
@@ -115,6 +116,23 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/home_button_service" />
         </service>
+
+        <!--
+          The keyboard layout for the optional volume bar: assigned to a
+          remote over ADB (SETUP.md), it renames the remote's volume buttons
+          so they reach the Home button service. Android only reads it.
+        -->
+        <receiver
+            android:name=".VolumeKeys"
+            android:exported="false"
+            android:label="@string/volume_layout_label">
+            <intent-filter>
+                <action android:name="android.hardware.input.action.QUERY_KEYBOARD_LAYOUTS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.input.metadata.KEYBOARD_LAYOUTS"
+                android:resource="@xml/volume_keyboard_layouts" />
+        </receiver>
 
         <meta-data
             android:name="flutterEmbedding"

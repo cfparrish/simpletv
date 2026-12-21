@@ -80,8 +80,9 @@ is set in Figtree.
   traffic remains disabled.
 - Provider data is read-only. Simple TV never deletes or changes another
   provider's Watch Next or preview-channel rows.
-- No overlay, boot receiver, notification access, or automatic
-  system/default-launcher changes.
+- No boot receiver, notification access, or automatic
+  system/default-launcher changes, and no overlay except the optional volume
+  bar below.
 - One accessibility service, the Home button, which stays off until the viewer
   turns it on in the TV's accessibility settings. Google TV keeps the Home
   button for its own home screen whatever the TV's Home app setting says; with
@@ -93,6 +94,17 @@ is set in Figtree.
   cannot read what is on the screen. Turning it off restores the TV's own
   behaviour. SETUP.md, step 10, turns it on from the TV's settings or over
   ADB, and covers undoing it.
+- The volume bar (optional, SETUP.md step 11). Some TVs take the remote's
+  volume buttons before any accessibility service sees them, and draw their
+  own bar over the subtitles. Simple TV offers a keyboard layout
+  (`VolumeKeys`) that, once assigned to the remote over ADB, renames Mute,
+  Volume down and Volume up to F10, F11 and F12; the TV no longer takes them,
+  and the Home button service changes the music volume itself (without
+  asking for the system's bar) and draws a small bar on the right edge as an
+  accessibility overlay, gone two seconds after the last press. A held button
+  steps every 90 ms after 400 ms, since Android makes key repeats only after
+  accessibility services have seen a press. A keyboard's own F10 to F12 are
+  left alone.
 - Local preferences and watch history stay on the TV. With a Ruh account
   linked, the ratings and list changes made on the TV go to that account;
   nothing about what is watched does.

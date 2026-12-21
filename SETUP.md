@@ -24,7 +24,7 @@ The assistant runs the commands and checks each step.
 ## For the assistant
 
 You are helping a person install Simple TV on their TV. Read this whole file
-before you start, then lead them through steps 1 to 11 in order.
+before you start, then lead them through steps 1 to 12 in order.
 
 **ADB from this computer is the only way to install it.** Don't suggest the
 Play Store (Simple TV isn't there), downloading the file on the TV (Downloader,
@@ -59,7 +59,7 @@ How to work with the person:
   commands here need no quotes on the TV side; if you write one that does,
   put it in a script, `adb push` it to `/data/local/tmp/` and run it with
   `adb shell sh /data/local/tmp/<file>`.
-- Finish with step 11, and confirm that `adb devices` no longer lists the TV.
+- Finish with step 12, and confirm that `adb devices` no longer lists the TV.
 
 What to know about Simple TV:
 
@@ -324,7 +324,64 @@ settings, or put back the value that `settings get` printed before (or
 `null`). Give the Home app back to the holder noted above:
 `adb shell cmd role add-role-holder --user 0 android.app.role.HOME <that package>`.
 
-## 11. Close what step 2 opened
+## 11. Simple TV's volume bar (optional)
+
+Some TVs (Sony's among them) draw their volume bar at the bottom of the
+screen, over subtitles, and take the remote's volume buttons before any app
+can. This step renames those buttons for the remote, so Simple TV's Home
+button switch (step 10, which must be on) changes the volume instead and
+shows a small bar on the right edge of the screen, in every app. Ask the
+person first; skip it if they are happy with the TV's own bar or the sound
+plays through a sound bar or receiver.
+
+**Android 14 only.** The commands below call the input service by number,
+and the numbers differ between Android versions
+(`adb shell getprop ro.build.version.sdk` must print `34`). On another
+version, read that version's `IInputManager.aidl`: the methods are numbered
+from 1 in the order they are declared, and you need
+`getCurrentKeyboardLayoutForInputDevice`,
+`setCurrentKeyboardLayoutForInputDevice` and
+`removeKeyboardLayoutForInputDevice`. Check the numbering first with a
+read-only call: `adb shell service call input 15` must answer with the TV's
+keyboard layouts, Simple TV's `volume_bar` among them.
+
+**Find the remote.** `adb shell dumpsys input` lists the input devices.
+For the remote (on a Sony, `SONY TV VRC 001` and its infrared receiver
+`SONY PMU IR`) note the `Descriptor` and the `vendor` and `product` from
+`Identifier`, converted from hexadecimal to decimal.
+
+**Turn it on** (Android 14 answers these layout calls only with this setting
+false; it affects nothing else on a TV):
+
+```
+adb shell settings put global settings_new_keyboard_ui false
+adb shell service call input 19 i32 1 s16 <descriptor> i32 <vendor> i32 <product> s16 io.github.cfparrish.simpletv/io.github.cfparrish.simpletv.VolumeKeys/volume_bar
+```
+
+Repeat the second line for each of the remote's devices. `service call input
+18 i32 1 s16 <descriptor> i32 <vendor> i32 <product>` should now answer with
+the layout's name.
+
+**Check it.** Ask the person to press Volume up, Volume down and Mute on the
+remote, and to hold Volume up: Simple TV's bar should show at the right edge,
+upper middle, and the TV's own bar should not.
+
+**It depends on the Home button switch.** If the switch is ever turned off
+(Android also turns it off when Simple TV is force stopped), the remote's
+volume buttons do nothing until it is on again. The Google TV app's remote on
+a phone still changes the volume.
+
+**To undo it:**
+
+```
+adb shell service call input 22 i32 1 s16 <descriptor> i32 <vendor> i32 <product> s16 io.github.cfparrish.simpletv/io.github.cfparrish.simpletv.VolumeKeys/volume_bar
+adb shell settings delete global settings_new_keyboard_ui
+```
+
+(the first line for each device), and the buttons are the TV's again.
+Uninstalling Simple TV undoes it too.
+
+## 12. Close what step 2 opened
 
 Wireless debugging lets a paired computer control the TV, so turn it off now:
 Settings, System, Developer options, **Wireless debugging**, off. In the same
@@ -344,13 +401,14 @@ then:
 adb install -r SimpleTV-armeabi-v7a-release.apk
 ```
 
-Your apps, pictures, history, Ruh link and Home button switch stay. Then close
-up as in step 11.
+Your apps, pictures, history, Ruh link, Home button switch and volume bar stay.
+Then close up as in step 12.
 
 ## Removing
 
-Turn the Home button switch off and give the Home app back first (step 10,
-"To undo it"). Then remove Simple TV in the TV's Settings, Apps, or with
+If the volume bar is on, undo it first (step 11, "To undo it"); then turn the
+Home button switch off and give the Home app back (step 10, "To undo it").
+Then remove Simple TV in the TV's Settings, Apps, or with
 `adb uninstall io.github.cfparrish.simpletv`. Its pictures folder and settings
 go with it.
 

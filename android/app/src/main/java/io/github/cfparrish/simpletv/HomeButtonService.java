@@ -32,10 +32,15 @@ import android.view.accessibility.AccessibilityEvent;
  *   place. It leaves Google TV alone only when the viewer chose it in Simple
  *   TV (the Google TV tile, or Watch handing over to Google TV's title
  *   page), which is what {@link Landing#googleTvChosen()} records.
+ * - When Simple TV's volume bar is set up, it turns the remote's renamed
+ *   volume buttons into volume changes and shows that bar
+ *   ({@link VolumeBar}).
  *
  * Its configuration (res/xml/home_button_service.xml) limits it to key
  * filtering and to window changes from Google TV's launcher alone; it never
- * reads what is on the screen.
+ * reads what is on the screen. Of the keys, it acts on Home and on the
+ * remote's renamed volume buttons (only there when the volume bar is set
+ * up).
  */
 public final class HomeButtonService extends AccessibilityService {
     private static final String GOOGLE_TV_HOME_ACTIVITY =
@@ -46,6 +51,7 @@ public final class HomeButtonService extends AccessibilityService {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SwapGuard guard = new SwapGuard();
+    private VolumeBar volume;
     private boolean homeHeld;
 
     private final Runnable holdHome = () -> {
@@ -66,6 +72,7 @@ public final class HomeButtonService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        volume = new VolumeBar(this);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(darkReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
@@ -77,6 +84,7 @@ public final class HomeButtonService extends AccessibilityService {
     @Override
     public void onDestroy() {
         main.removeCallbacks(holdHome);
+        if (volume != null) volume.dispose();
         try {
             unregisterReceiver(darkReceiver);
         } catch (IllegalArgumentException notRegistered) {
@@ -87,6 +95,9 @@ public final class HomeButtonService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        if (VolumeBar.isRenamedVolumeKey(event.getKeyCode())) {
+            return volume != null && volume.onKey(event);
+        }
         if (event.getKeyCode() != KeyEvent.KEYCODE_HOME) return false;
         // Every Home event is kept from the system, or Google TV would open
         // as well. The press is acted on when the key comes up, so a hold
@@ -121,6 +132,7 @@ public final class HomeButtonService extends AccessibilityService {
     @Override
     public void onInterrupt() {
         main.removeCallbacks(holdHome);
+        if (volume != null) volume.stopHold();
         homeHeld = false;
     }
 

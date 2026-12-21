@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The Home button service (HomeButtonService). It filters key
-  events (the Home key alone is acted on) and hears window changes only
-  from Google TV's launcher, never another app's, and cannot read what
-  is on the screen.
+  events (it acts on the Home key, and on the remote's renamed volume
+  buttons when Simple TV's volume bar is set up) and hears window changes
+  only from Google TV's launcher, never another app's, and cannot read
+  what is on the screen.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"

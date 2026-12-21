@@ -75,6 +75,11 @@ cannot run on them. A Google TV box plugged into one of those TVs works.
   (or let the assistant do it, SETUP.md, step 10), and Home opens Simple TV
   instead; holding Home opens the TV's quick settings. It is off until you turn
   it on.
+- **The volume bar (optional):** on TVs whose volume bar sits over the
+  subtitles (Sony's, for one), SETUP.md step 11 renames the remote's volume
+  buttons so Simple TV changes the volume and shows a small bar on the right
+  edge instead, in every app. It needs the Home button switch, and one ADB
+  command undoes it.
 - **Ruh (optional):** Settings, Ruh account, Connect shows a code to enter in
   the Ruh app on your phone.
 
@@ -103,8 +108,9 @@ cannot run on them. A Google TV box plugged into one of those TVs works.
   video player that plays previews and trailers uses.
 - The Home button is an accessibility service, the most sensitive permission
   an app can have, so it is optional and off by default. It acts only on the
-  Home key and on Google TV's home screen, cannot read what is on the screen,
-  and keeps nothing.
+  Home key (and the remote's renamed volume buttons, if you set up the volume
+  bar) and on Google TV's home screen, cannot read what is on the screen, and
+  keeps nothing.
 - Your settings and your Finished history stay on the TV. Backups are off.
 - With Ruh linked, the TV keeps one secret, encrypted with a key in Android's
   Keystore (never a password or a sign-in). It shows the lists you pick, and

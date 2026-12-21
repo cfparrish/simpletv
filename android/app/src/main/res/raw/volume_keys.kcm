@@ -1,0 +1,10 @@
+# Simple TV volume bar: a remote's Mute, Volume down and Volume up (Linux
+# key codes 113, 114 and 115) become F10, F11 and F12, which Simple TV's
+# Home button service turns into volume changes with its own bar. Assigned
+# to a remote over ADB; removing it gives the buttons back to the TV.
+
+type OVERLAY
+
+map key 113 F10
+map key 114 F11
+map key 115 F12
