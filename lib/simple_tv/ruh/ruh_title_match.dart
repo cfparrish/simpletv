@@ -61,11 +61,10 @@ class RuhTitleMatcher {
 /// under a new row, keeps one title.
 bool sameTitle(
   ({String id, String? package, String title, bool episodic}) one,
-  ContinueWatchingItem other,
+  ({String id, String? package, String title, bool episodic}) other,
 ) {
   if (one.id == other.id) return true;
-  if (one.package != other.providerPackageName ||
-      one.episodic != other.isEpisodic) {
+  if (one.package != other.package || one.episodic != other.episodic) {
     return false;
   }
   final name = ruhMatchKey(one.title);

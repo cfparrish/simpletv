@@ -82,24 +82,43 @@ class SharedPreferencesDeviceHistoryTracker
     final now = _clock().toUtc();
     final previous = _loadObservations();
 
-    // Finished cards whose apps list something new for them go back. The
-    // rows that brought them back show in Continue Watching even when they
-    // look like short starts: the title was played again.
+    // Finished cards whose apps list something new for them go back, the
+    // whole title at once. The rows that brought them back show in Continue
+    // Watching even when they look like short starts: the title was played
+    // again.
     final entries = <CompletedItem>[];
     final returnedIds = <String>{};
     var historyChanged = false;
-    for (final entry in await history.loadItems()) {
-      final matches = [
-        for (final item in listed)
-          if (sameTitle(entry.identity, item)) item,
-      ];
-      final judged = _judge(entry, matches);
-      if (!identical(judged, entry)) historyChanged = true;
-      if (judged != null) {
-        entries.add(judged);
-      } else {
+    final judgedEntries = [
+      for (final entry in await history.loadItems())
+        () {
+          final matches = [
+            for (final item in listed)
+              if (sameTitle(entry.identity, item.identity)) item,
+          ];
+          return (entry: entry, matches: matches, judged: _judge(entry, matches));
+        }(),
+    ];
+    final returning = [
+      for (final one in judgedEntries)
+        if (one.judged == null && one.matches.isNotEmpty) one.entry.identity,
+    ];
+    for (final (:entry, :matches, :judged) in judgedEntries) {
+      if (judged == null ||
+          returning.any((title) => sameTitle(title, entry.identity))) {
+        historyChanged = true;
         returnedIds.addAll(matches.map((item) => item.id));
+        continue;
       }
+      if (!identical(judged, entry)) historyChanged = true;
+      // One card per title: an older entry whose own row its app no longer
+      // lists keeps nothing off Continue Watching, and goes.
+      if (!current.containsKey(judged.id) &&
+          entries.any((kept) => sameTitle(kept.identity, judged.identity))) {
+        historyChanged = true;
+        continue;
+      }
+      entries.add(judged);
     }
     if (historyChanged) await history.saveItems(entries);
     final archivedIds = {for (final entry in entries) entry.id};
@@ -120,14 +139,20 @@ class SharedPreferencesDeviceHistoryTracker
       LocalDisposition disposition, {
       required bool listedNow,
     }) async {
-      // One card per title: an entry already there for the same title gives
-      // way, and the new one stays off the row if that one was removed.
-      final same = [
+      // One card per title: an entry already there for the same title whose
+      // row its app no longer lists gives way (one it lists still keeps that
+      // row off Continue Watching), and the new one stays off the row if the
+      // title was removed.
+      final sameTitled = [
         for (final entry in entries)
-          if (sameTitle(entry.identity, item)) entry,
+          if (sameTitle(entry.identity, item.identity)) entry,
       ];
-      final removed =
-          same.any((entry) => entry.disposition == LocalDisposition.hidden);
+      final removed = sameTitled
+          .any((entry) => entry.disposition == LocalDisposition.hidden);
+      final same = [
+        for (final entry in sameTitled)
+          if (!current.containsKey(entry.id)) entry,
+      ];
       if (same.isNotEmpty) {
         entries.removeWhere(same.contains);
         archivedIds.removeAll(same.map((entry) => entry.id));
@@ -141,7 +166,7 @@ class SharedPreferencesDeviceHistoryTracker
         listed: listedNow,
         seenEpisodes: [
           for (final other in listed)
-            if (sameTitle(item.identity, other)) other.episodeKey,
+            if (sameTitle(item.identity, other.identity)) other.episodeKey,
         ],
       );
       entries
@@ -194,7 +219,7 @@ class SharedPreferencesDeviceHistoryTracker
       // Listed under another row Continue Watching shows: that row carries
       // the title on.
       if (listed.any(
-        (other) => carries(other) && sameTitle(item.identity, other),
+        (other) => carries(other) && sameTitle(item.identity, other.identity),
       )) {
         continue;
       }
@@ -393,7 +418,7 @@ class SharedPreferencesDeviceHistoryTracker
         continue;
       }
       if (listed.any(
-        (other) => carries(other) && sameTitle(item.identity, other),
+        (other) => carries(other) && sameTitle(item.identity, other.identity),
       )) {
         continue;
       }
@@ -423,6 +448,26 @@ class SharedPreferencesDeviceHistoryTracker
       await preferences.setBool(_semanticsMigrationKey, true);
     }
     if (preferences.getBool(_keptCardsMigrationKey) == true) return const {};
+    // An earlier version judged each row of a bulk drop on its own, so an
+    // app trimming its list put a dozen titles in Finished at once. Its
+    // entries made in the same minute, three or more from one app, are
+    // taken out: these rules hold such a drop instead.
+    final stored = await history.loadItems();
+    final batches = <String, int>{};
+    String batch(CompletedItem entry) =>
+        '${entry.providerPackageName}|${entry.recordedAt?.toIso8601String().substring(0, 16)}';
+    for (final entry in stored) {
+      if (entry.byViewer || entry.recordedAt == null) continue;
+      batches[batch(entry)] = (batches[batch(entry)] ?? 0) + 1;
+    }
+    final kept = [
+      for (final entry in stored)
+        if (entry.byViewer ||
+            entry.recordedAt == null ||
+            batches[batch(entry)]! < 3)
+          entry,
+    ];
+    if (kept.length != stored.length) await history.saveItems(kept);
     final removed = {
       ...?preferences.getStringList(_retiredRemovedKey),
     };
@@ -480,6 +525,7 @@ class _ProviderCounts {
     Iterable<_ObservedWatchNext> previous,
     Iterable<ContinueWatchingItem> current,
   ) {
+    final currentIds = {for (final item in current) item.id};
     for (final observation in previous) {
       // Only the rows the app listed when the launcher last looked: not a
       // row already missing or held (which would make a later single
@@ -492,6 +538,9 @@ class _ProviderCounts {
       }
       final packageName = observation.item.providerPackageName ?? '';
       _before[packageName] = (_before[packageName] ?? 0) + 1;
+      if (!currentIds.contains(observation.item.id)) {
+        _dropped[packageName] = (_dropped[packageName] ?? 0) + 1;
+      }
     }
     for (final item in current) {
       final packageName = item.providerPackageName ?? '';
@@ -501,14 +550,19 @@ class _ProviderCounts {
 
   final Map<String, int> _before = {};
   final Map<String, int> _after = {};
+  final Map<String, int> _dropped = {};
 
-  /// Whether [item]'s app lost every one of two or more rows at once, or
-  /// more than half of three or more.
+  /// Whether [item]'s app dropped three or more rows at once (a viewer does
+  /// not finish three titles between two looks; an app trimming its list
+  /// does), lost every one of two or more, or more than half of three or
+  /// more.
   bool lookLikeAReset(ContinueWatchingItem item) {
     final packageName = item.providerPackageName ?? '';
     final before = _before[packageName] ?? 0;
     final after = _after[packageName] ?? 0;
-    return (before >= 2 && after == 0) || (before >= 3 && after * 2 < before);
+    return (_dropped[packageName] ?? 0) >= 3 ||
+        (before >= 2 && after == 0) ||
+        (before >= 3 && after * 2 < before);
   }
 }
 
@@ -613,13 +667,27 @@ _ObservedWatchNext? _decodeObservation(String source) {
         lastSeenAt == null) {
       return null;
     }
+    final contentType = ProgramContentType.values.firstWhere(
+      (candidate) => candidate.name == value['contentType'],
+      orElse: () => ProgramContentType.unknown,
+    );
+    final seasonNumber = AndroidPlatformBridge.integer(value['seasonNumber']);
+    final episodeNumber = AndroidPlatformBridge.integer(value['episodeNumber']);
+    final named = splitEpisodeTitle(
+      title,
+      value['episodeTitle'] as String?,
+      episode: contentType != ProgramContentType.movie &&
+          (contentType == ProgramContentType.tvEpisode ||
+              seasonNumber != null ||
+              episodeNumber != null),
+    );
     return _ObservedWatchNext(
       item: ContinueWatchingItem(
         id: id,
         providerName: textOr(value['providerName'], 'Unknown provider'),
         providerPackageName: value['providerPackageName'] as String?,
-        title: title,
-        episodeTitle: value['episodeTitle'] as String?,
+        title: named.title,
+        episodeTitle: named.episodeTitle,
         playbackIntent: intent,
         artwork: ArtworkReference(
           primaryUri: rowUri(value['poster']),
@@ -635,12 +703,9 @@ _ObservedWatchNext? _decodeObservation(String source) {
         lastEngagementTime: parsedDateTime(value['lastEngagementTime']),
         description: value['description'] as String?,
         contentId: value['contentId'] as String?,
-        contentType: ProgramContentType.values.firstWhere(
-          (candidate) => candidate.name == value['contentType'],
-          orElse: () => ProgramContentType.unknown,
-        ),
-        seasonNumber: AndroidPlatformBridge.integer(value['seasonNumber']),
-        episodeNumber: AndroidPlatformBridge.integer(value['episodeNumber']),
+        contentType: contentType,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
       ),
       firstSeenAt: firstSeenAt,
       lastSeenAt: lastSeenAt,

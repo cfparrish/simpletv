@@ -115,10 +115,13 @@ class ContinueWatchingItem {
   /// from Finished. It plays the link the app last gave.
   final bool kept;
 
+  /// An episode: so typed, or numbered (some apps number a movie's row
+  /// season 0, so a row typed as a movie never is one).
   bool get isEpisode =>
-      contentType == ProgramContentType.tvEpisode ||
-      seasonNumber != null ||
-      episodeNumber != null;
+      contentType != ProgramContentType.movie &&
+      (contentType == ProgramContentType.tvEpisode ||
+          seasonNumber != null ||
+          episodeNumber != null);
 
   /// A row for a show: an episode, or a season or series row.
   bool get isEpisodic =>
@@ -177,6 +180,38 @@ class ContinueWatchingItem {
         kept: kept ?? this.kept,
       );
 }
+
+/// The show's name and the episode's for an episode row. Read as some apps
+/// write them, every episode would look like another show: some put the
+/// episode's number at the end of the show's name ("The Traitors S5 E3"),
+/// which is set aside; some name the row "Show - Episode" and leave the
+/// episode's name empty, which is split at the first " - ".
+({String title, String? episodeTitle}) splitEpisodeTitle(
+  String title,
+  String? episodeTitle, {
+  required bool episode,
+}) {
+  if (!episode) return (title: title, episodeTitle: episodeTitle);
+  var show = title;
+  final numbered = _episodeNumberSuffix.firstMatch(show);
+  if (numbered != null && numbered.start > 0) {
+    show = show.substring(0, numbered.start).trim();
+  }
+  final named = episodeTitle?.trim() ?? '';
+  final at = show.indexOf(' - ');
+  if (named.isNotEmpty || at <= 0) {
+    return (title: show, episodeTitle: episodeTitle);
+  }
+  final name = show.substring(0, at).trim();
+  final rest = show.substring(at + 3).trim();
+  if (name.isEmpty || rest.isEmpty) {
+    return (title: show, episodeTitle: episodeTitle);
+  }
+  return (title: name, episodeTitle: rest);
+}
+
+final _episodeNumberSuffix =
+    RegExp(r'\s+S\d+\s*E\d+$', caseSensitive: false);
 
 /// `S2 · E5`, or the episode's name when the app gives no numbers; null when
 /// neither is known.
@@ -381,11 +416,12 @@ class CompletedItem {
   final List<String> seenEpisodes;
 
   bool get isEpisodic =>
-      contentType == ProgramContentType.tvEpisode ||
-      contentType == ProgramContentType.tvSeason ||
-      contentType == ProgramContentType.tvSeries ||
-      seasonNumber != null ||
-      episodeNumber != null;
+      contentType != ProgramContentType.movie &&
+      (contentType == ProgramContentType.tvEpisode ||
+          contentType == ProgramContentType.tvSeason ||
+          contentType == ProgramContentType.tvSeries ||
+          seasonNumber != null ||
+          episodeNumber != null);
 
   /// Which title this is, for [sameTitle] in the data layer.
   ({String id, String? package, String title, bool episodic}) get identity =>

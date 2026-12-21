@@ -403,6 +403,118 @@ void main() {
     expect(shown.finished, isEmpty);
   });
 
+  test('an app that names episode rows "Show - Episode" keeps one show: the '
+      'next episode moves nothing', () async {
+    final world = await _World.create();
+    world.rows = [
+      _row(1, 'Dexter: Resurrection - Panic Attack',
+          package: 'paramount', position: 50, season: 1, episode: 9),
+    ];
+    await world.pass();
+    final card = (await world.continueWatching.loadItems()).single;
+    expect(card.title, 'Dexter: Resurrection');
+    expect(card.episodeTitle, 'Panic Attack');
+
+    world.rows = [
+      _row(2, 'Dexter: Resurrection - Backseat Driver',
+          package: 'paramount', position: 0, season: 1, episode: 10, kind: 1),
+    ];
+    await world.pass();
+    world.advance(const Duration(hours: 25));
+    await world.pass();
+    final shown = await world.shown();
+    expect(shown.finished, isEmpty);
+    expect(shown.continueWatching, ['Dexter: Resurrection']);
+  });
+
+  test("an app that puts the episode's number in the show's name keeps one "
+      'show', () async {
+    final world = await _World.create();
+    world.rows = [
+      _row(1, 'The Traitors S5 E3',
+          package: 'peacock', position: 0, season: 5, episode: 3, kind: 1),
+    ];
+    await world.pass();
+    expect((await world.continueWatching.loadItems()).single.title,
+        'The Traitors');
+    world.rows = [
+      _row(2, 'The Traitors S5 E4',
+          package: 'peacock', position: 0, season: 5, episode: 4, kind: 1),
+    ];
+    await world.pass();
+    world.advance(const Duration(hours: 25));
+    await world.pass();
+    expect((await world.shown()).finished, isEmpty);
+  });
+
+  test('a movie its app numbers season 0 is still a movie', () async {
+    final world = await _World.create();
+    world.rows = [
+      _row(1, 'Movie - Directors Cut',
+          package: 'paramount', position: 96, season: 0, type: 0),
+    ];
+    await world.pass();
+    final entry = (await world.history.loadItems()).single;
+    expect(entry.title, 'Movie - Directors Cut', reason: 'no episode split');
+    expect(entry.isEpisodic, isFalse);
+    expect(entry.disposition, LocalDisposition.finished);
+  });
+
+  test('an app dropping three or more rows at once moves none of them',
+      () async {
+    final world = await _World.create();
+    world.rows = [
+      for (var id = 1; id <= 5; id++) _row(id, 'Title $id', package: 'trims'),
+    ];
+    await world.pass();
+    world.rows = [world.rows[3], world.rows[4]];
+    await world.pass();
+    world.advance(const Duration(hours: 25));
+    await world.pass();
+
+    final shown = await world.shown();
+    expect(shown.finished, isEmpty);
+    expect(shown.continueWatching, unorderedEquals(['Title 4', 'Title 5']));
+    expect(shown.kept, isEmpty);
+  });
+
+  test('entries an earlier version made from one bulk drop are cleared, and '
+      'an episode per card of a "Show - Episode" app becomes one card',
+      () async {
+    String legacy(String id, String title, String package, String at,
+            {String type = 'movie', String disposition = 'gaveUp'}) =>
+        '{"id":"$id","providerName":"$package","providerPackageName":"$package",'
+        '"title":"$title","intent":"fixture-intent://$id",'
+        '"disposition":"$disposition","contentType":"$type",'
+        '"suppressesContinueWatching":false,"recordedAt":"$at"}';
+    final world = await _World.create(initial: {
+      'simple_tv.device_watch_history.movie_and_series_v2': true,
+      'simple_tv.local_history.v1': [
+        legacy('paramount:9', 'Dexter: Resurrection - Panic Attack',
+            'paramount', '2026-12-15T06:22:00.000Z',
+            type: 'tvEpisode', disposition: 'caughtUp'),
+        for (var index = 0; index < 11; index++)
+          legacy('bulk:$index', 'Trimmed $index', 'bulk',
+              '2026-12-12T22:33:${'$index'.padLeft(2, '0')}.000Z'),
+        legacy('paramount:8', 'Dexter: Resurrection - Fallen', 'paramount',
+            '2026-12-10T21:50:00.000Z',
+            type: 'tvEpisode'),
+        legacy('a:1', 'Seen One', 'a', '2026-10-25T18:39:00.000Z',
+            disposition: 'finished'),
+        legacy('b:1', 'Seen Two', 'b', '2026-10-25T18:39:00.000Z',
+            disposition: 'finished'),
+      ],
+    });
+    world.rows = [];
+    await world.pass();
+
+    final entries = await world.history.loadItems();
+    expect(entries.map((entry) => entry.title),
+        ['Dexter: Resurrection', 'Seen One', 'Seen Two']);
+    expect(entries.first.disposition, LocalDisposition.caughtUp);
+    expect(entries.first.episodeTitle, 'Panic Attack');
+  });
+
   group('through the controller', () {
     test("the viewer's own move stays while the app lists the same place; "
         'playing it on, or a new episode, brings it back', () async {
@@ -529,8 +641,8 @@ void main() {
       controller.dispose();
     });
 
-    test('Move back for a card whose show sits in Finished under another row '
-        'brings it back all the same', () async {
+    test('a title moves as one: both of its rows go to Finished as one card, '
+        'and come back together, even after its app dropped one', () async {
       final world = await _World.create();
       world.rows = [
         _row(60, 'Drama', position: 20, duration: 45, season: 1, episode: 3),
@@ -538,25 +650,38 @@ void main() {
             position: 0, duration: 45, season: 2, episode: 1, kind: 2),
       ];
       final controller = await world.controller();
-      for (final id in ['service:60', 'service:61']) {
-        await controller.moveToFinished(
-            controller.continueWatching.firstWhere((item) => item.id == id));
-      }
+      await controller.moveToFinished(controller.continueWatching
+          .firstWhere((item) => item.id == 'service:60'));
+      expect(controller.continueWatching, isEmpty);
+      expect(controller.history.map((item) => item.id), ['service:60'],
+          reason: 'one card for the title');
       world.rows = [world.rows.last];
       await world.settle(controller);
-      final entry =
-          controller.history.firstWhere((item) => item.id == 'service:60');
+      expect(controller.continueWatching, isEmpty);
 
-      await controller.moveBackToContinue(entry);
+      await controller.moveBackToContinue(controller.history.single);
       await world.settle(controller);
       world.advance(const Duration(days: 2));
       await world.settle(controller);
-      final back = controller.continueWatching
-          .where((item) => item.id == 'service:60')
-          .toList();
-      expect(back, hasLength(1));
-      expect(back.single.kept, isTrue);
-      expect(controller.history.map((item) => item.id), ['service:61']);
+      expect(controller.history, isEmpty);
+      expect(controller.continueWatching.map((item) => item.title), ['Drama'],
+          reason: 'back once, by the row its app lists');
+      controller.dispose();
+    });
+
+    test('Remove clears every row of a title', () async {
+      final world = await _World.create();
+      world.rows = [
+        _row(64, 'Twin Rows', position: 20, duration: 45, season: 1, episode: 3),
+        _row(65, 'Twin Rows',
+            position: 0, duration: 45, season: 2, episode: 1, kind: 2),
+      ];
+      final controller = await world.controller();
+      await controller.moveToFinished(controller.continueWatching.first);
+      await controller.removeFromFinished(controller.history.single);
+      await world.settle(controller);
+      expect(controller.history, isEmpty);
+      expect(controller.continueWatching, isEmpty);
       controller.dispose();
     });
 
@@ -781,6 +906,7 @@ Map<String, Object?> _row(
   int? episode,
   int kind = 0,
   int engagement = 1000,
+  int? type,
 }) =>
     {
       'id': id,
@@ -792,7 +918,7 @@ Map<String, Object?> _row(
       'positionMillis': (position * _minute).round(),
       'durationMillis': (duration * _minute).round(),
       'lastEngagementTimeMillis': engagement,
-      'programType': season == null && episode == null ? 0 : 3,
+      'programType': type ?? (season == null && episode == null ? 0 : 3),
       'seasonNumber': season,
       'episodeNumber': episode,
     };

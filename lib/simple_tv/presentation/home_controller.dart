@@ -418,21 +418,32 @@ class HomeController extends ChangeNotifier {
     return null;
   }
 
-  /// Continue Watching's one move: the card goes to Finished or moved on,
+  /// Continue Watching's one move: the title goes to Finished or moved on,
   /// as the viewer's own (moved on), whether it was finished or given up,
-  /// and stays there until its app lists something new for it.
+  /// with every row its app lists for it, and stays there until its app
+  /// lists something new for it.
   Future<void> moveToFinished(ContinueWatchingItem item) =>
       _historyTask(() async {
-        await dependencies.localHistory.saveDisposition(
+        final rows = [
+          for (final other in continueWatching)
+            if (other.id != item.id && sameTitle(item.identity, other.identity))
+              other,
           item,
-          LocalDisposition.gaveUp,
-          listed: _providerContinueIds.contains(item.id),
-          seenEpisodes: [
-            for (final other in continueWatching)
-              if (!other.kept && sameTitle(item.identity, other))
-                other.episodeKey,
-          ],
-        );
+        ];
+        final seen = [
+          for (final other in _published)
+            if (!other.kept && sameTitle(item.identity, other.identity))
+              other.episodeKey,
+        ];
+        // The card the viewer moved goes in last, so it leads the title.
+        for (final row in rows) {
+          await dependencies.localHistory.saveDisposition(
+            row,
+            LocalDisposition.gaveUp,
+            listed: _providerContinueIds.contains(row.id),
+            seenEpisodes: seen,
+          );
+        }
         await _reloadHistory();
       });
 
@@ -441,13 +452,23 @@ class HomeController extends ChangeNotifier {
   /// holds the card until the app lists the title again.
   Future<void> moveBackToContinue(CompletedItem item) async {
     await _historyTask(() async {
-      final card = item.asContinueItem();
-      await dependencies.localHistory.remove(item.id);
-      await dependencies.deviceHistory.bringBack(
-        card,
-        listed: _providerContinueIds.contains(item.id),
-      );
-      await dependencies.continueWatching.recordLaunch(card);
+      // The whole title: every entry stored for it, the card shown last so
+      // it leads Continue Watching.
+      final entries = [
+        for (final entry in _storedHistory)
+          if (entry.id != item.id && sameTitle(item.identity, entry.identity))
+            entry,
+        item,
+      ];
+      for (final entry in entries) {
+        final card = entry.asContinueItem();
+        await dependencies.localHistory.remove(entry.id);
+        await dependencies.deviceHistory.bringBack(
+          card,
+          listed: _providerContinueIds.contains(entry.id),
+        );
+        await dependencies.continueWatching.recordLaunch(card);
+      }
       await _reloadHistory();
     });
     if (_disposed) return;
@@ -459,7 +480,11 @@ class HomeController extends ChangeNotifier {
   /// for it.
   Future<void> removeFromFinished(CompletedItem item) =>
       _historyTask(() async {
-        await dependencies.localHistory.hide(item.id);
+        for (final entry in _storedHistory) {
+          if (sameTitle(item.identity, entry.identity)) {
+            await dependencies.localHistory.hide(entry.id);
+          }
+        }
         await _reloadHistory();
       });
 
@@ -688,9 +713,18 @@ class HomeController extends ChangeNotifier {
   Future<DiagnosticsSnapshot> loadDiagnostics() =>
       dependencies.diagnostics.loadSnapshot();
 
+  /// The row shows one card per title, the newest; a title the viewer
+  /// removed shows none.
   void _setHistory(List<CompletedItem> stored) {
     _storedHistory = stored;
-    history = stored
+    final leads = <CompletedItem>[];
+    for (final item in stored) {
+      if (leads.any((lead) => sameTitle(lead.identity, item.identity))) {
+        continue;
+      }
+      leads.add(item);
+    }
+    history = leads
         .where((item) => item.disposition != LocalDisposition.hidden)
         .toList(growable: false);
   }

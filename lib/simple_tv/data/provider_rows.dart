@@ -21,12 +21,25 @@ ContinueWatchingItem? watchNextItemFromRow(Map<String, Object?> row) {
   final contentId = nullableText(row['contentId']);
   final providerId = nullableText(row['internalProviderId']);
   final stableId = '$packageName:${contentId ?? providerId ?? row['id']}';
+  final contentType = programContentTypeOf(row['programType']);
+  final seasonNumber = AndroidPlatformBridge.integer(row['seasonNumber']) ??
+      leadingNumber(row['seasonDisplayNumber']);
+  final episodeNumber = AndroidPlatformBridge.integer(row['episodeNumber']) ??
+      leadingNumber(row['episodeDisplayNumber']);
+  final named = splitEpisodeTitle(
+    title,
+    row['episodeTitle'] as String?,
+    episode: contentType != ProgramContentType.movie &&
+        (contentType == ProgramContentType.tvEpisode ||
+            seasonNumber != null ||
+            episodeNumber != null),
+  );
   return ContinueWatchingItem(
     id: stableId,
     providerName: textOr(row['providerName'], packageName),
     providerPackageName: packageName,
-    title: title,
-    episodeTitle: row['episodeTitle'] as String?,
+    title: named.title,
+    episodeTitle: named.episodeTitle,
     playbackIntent: intent,
     artwork: artworkReferenceOf(row),
     position: rowDurationAllowZero(row['positionMillis']),
@@ -35,11 +48,9 @@ ContinueWatchingItem? watchNextItemFromRow(Map<String, Object?> row) {
     lastEngagementTime: rowDateTime(row['lastEngagementTimeMillis']),
     description: nullableText(row['description']),
     contentId: contentId,
-    contentType: programContentTypeOf(row['programType']),
-    seasonNumber: AndroidPlatformBridge.integer(row['seasonNumber']) ??
-        leadingNumber(row['seasonDisplayNumber']),
-    episodeNumber: AndroidPlatformBridge.integer(row['episodeNumber']) ??
-        leadingNumber(row['episodeDisplayNumber']),
+    contentType: contentType,
+    seasonNumber: seasonNumber,
+    episodeNumber: episodeNumber,
   );
 }
 
