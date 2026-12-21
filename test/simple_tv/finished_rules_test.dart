@@ -49,7 +49,7 @@ void main() {
     final world = await _World.create();
     world.rows = [
       _row(1, 'Credits Rolling', position: 95, duration: 100),
-      _row(2, 'Paused Late', position: 94, duration: 100),
+      _row(2, 'Paused Late', position: 186, duration: 200),
     ];
     await world.pass();
 
@@ -60,6 +60,22 @@ void main() {
     expect(entry.disposition, LocalDisposition.finished);
     expect(entry.byViewer, isFalse);
     expect(entry.listed, isTrue);
+  });
+
+  test("a movie in its last ten minutes is in its credits: Finished; one "
+      'with twenty minutes left is paused', () async {
+    final world = await _World.create();
+    world.rows = [
+      _row(1, 'Seven Minutes Left', position: 82.8, duration: 90),
+      _row(2, 'Twenty Minutes Left', position: 85.9, duration: 107.4),
+      _row(3, 'Short Special', position: 44, duration: 52.6),
+    ];
+    await world.pass();
+    final shown = await world.shown();
+    expect(shown.finished, ['Seven Minutes Left']);
+    expect(shown.continueWatching,
+        unorderedEquals(['Twenty Minutes Left', 'Short Special']),
+        reason: 'the special has under ten minutes left but is 84 percent in');
   });
 
   test('a row its app drops is held in Continue Watching for a day, then '
@@ -94,10 +110,10 @@ void main() {
 
   test('a movie its app drops near its end is Finished at once', () async {
     final world = await _World.create();
-    world.rows = [_row(1, 'Long Credits', position: 91, duration: 100)];
+    world.rows = [_row(1, 'Long Credits', position: 182, duration: 200)];
     await world.pass();
     expect((await world.shown()).continueWatching, ['Long Credits'],
-        reason: 'listed at 91 percent, it may be paused');
+        reason: 'listed at 91 percent with 18 minutes left, it may be paused');
 
     world.rows = [];
     await world.pass();

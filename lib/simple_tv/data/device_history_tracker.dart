@@ -15,8 +15,9 @@ import 'provider_rows.dart';
 /// Simple TV never sees what is watched, only the Watch Next rows the apps
 /// publish, so it decides from those, and a card is in one row at a time:
 ///
-/// - A movie its app still lists at [listedFinishLine] or more is Finished
-///   at once (a pause short of that is not an ending).
+/// - A movie its app still lists in its credits ([atCredits]: its last
+///   [creditsLength], or [listedFinishLine] of it) is Finished at once; a
+///   pause short of that is not an ending.
 /// - A row its app stops listing stays in Continue Watching, held by Simple
 ///   TV, for [dropWait], since apps drop a finished episode before they add
 ///   the next and drop and re-add rows. Then it moves: a movie last seen at
@@ -48,6 +49,8 @@ class SharedPreferencesDeviceHistoryTracker
   }) : _clock = clock ?? DateTime.now;
 
   static const listedFinishLine = 0.95;
+  static const creditsLength = Duration(minutes: 10);
+  static const creditsFloor = 0.85;
   static const droppedFinishLine = 0.9;
   static const dropWait = Duration(hours: 24);
   static const shortStartWait = Duration(days: 7);
@@ -188,8 +191,7 @@ class SharedPreferencesDeviceHistoryTracker
           (old != null && (old.broughtBack || old.restored));
       final returned = returnedIds.contains(item.id) || (old?.returned ?? false);
       if (!broughtBack) {
-        if (item.contentType == ProgramContentType.movie &&
-            (item.progress ?? 0) >= listedFinishLine) {
+        if (item.contentType == ProgramContentType.movie && atCredits(item)) {
           await archive(item, LocalDisposition.finished, listedNow: true);
           continue;
         }
@@ -348,8 +350,21 @@ class SharedPreferencesDeviceHistoryTracker
     return false;
   }
 
-  static bool _atListedEnd(ContinueWatchingItem item) =>
-      (item.progress ?? 0) >= listedFinishLine;
+  static bool _atListedEnd(ContinueWatchingItem item) => atCredits(item);
+
+  /// Whether [item] is in its credits: at [listedFinishLine] or more, or
+  /// past [creditsFloor] with no more than [creditsLength] left (a long
+  /// film's credits start well before its last five percent).
+  static bool atCredits(ContinueWatchingItem item) {
+    final progress = item.progress ?? 0;
+    if (progress >= listedFinishLine) return true;
+    final position = item.position;
+    final duration = item.duration;
+    return progress >= creditsFloor &&
+        position != null &&
+        duration != null &&
+        duration - position <= creditsLength;
+  }
 
   @override
   Future<void> observe() async {

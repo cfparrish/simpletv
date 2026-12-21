@@ -241,8 +241,9 @@ keeps the Watch Next row it came from (the episode, where it stopped, the
 app's own link). Simple TV sees only the rows apps publish, so a card is in
 one row at a time and moves by these rules:
 
-- A movie its app still lists at 95 percent or more is Finished at once. A
-  pause short of that is not an ending.
+- A movie its app still lists in its credits (its last ten minutes, once it
+  is 85 percent in, or 95 percent) is Finished at once. A pause short of
+  that is not an ending.
 - A row its app stops listing stays in Continue Watching for 24 hours, held by
   Simple TV, because apps drop a finished episode before they add the next
   and drop and re-add rows. Then a movie last seen at 90 percent or more is
