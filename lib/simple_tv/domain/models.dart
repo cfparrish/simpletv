@@ -91,6 +91,7 @@ class ContinueWatchingItem {
     this.seasonNumber,
     this.episodeNumber,
     this.kept = false,
+    this.nextEpisode,
   });
 
   final String id;
@@ -114,6 +115,16 @@ class ContinueWatchingItem {
   /// app dropped it less than a day ago, or the viewer brought it back
   /// from Finished. It plays the link the app last gave.
   final bool kept;
+
+  /// A held card for a show the viewer is caught up on whose next episode
+  /// is still to come (with Ruh linked): it shows dimmed, with the day,
+  /// until that episode is out.
+  final NextEpisode? nextEpisode;
+
+  /// A waiting card whose episode is not out yet: dimmed, and never the
+  /// first card in the row.
+  bool waitingAt(DateTime now) =>
+      nextEpisode != null && !nextEpisode!.isOut(now);
 
   /// An episode: so typed, or numbered (some apps number a movie's row
   /// season 0, so a row typed as a movie never is one).
@@ -159,7 +170,15 @@ class ContinueWatchingItem {
   /// This card as one Simple TV holds; see [kept].
   ContinueWatchingItem asKept() => _copy(kept: true);
 
-  ContinueWatchingItem _copy({ArtworkReference? artwork, bool? kept}) =>
+  /// This card held for its show's next episode; see [nextEpisode].
+  ContinueWatchingItem asWaiting(NextEpisode next) =>
+      _copy(kept: true, nextEpisode: next);
+
+  ContinueWatchingItem _copy({
+    ArtworkReference? artwork,
+    bool? kept,
+    NextEpisode? nextEpisode,
+  }) =>
       ContinueWatchingItem(
         id: id,
         providerName: providerName,
@@ -178,7 +197,44 @@ class ContinueWatchingItem {
         seasonNumber: seasonNumber,
         episodeNumber: episodeNumber,
         kept: kept ?? this.kept,
+        nextEpisode: nextEpisode ?? this.nextEpisode,
       );
+}
+
+/// A show's next episode, from the viewer's linked Ruh account: its
+/// numbers and the day it comes out.
+class NextEpisode {
+  const NextEpisode({
+    required this.season,
+    required this.episode,
+    required this.airDate,
+  });
+
+  final int season;
+  final int episode;
+
+  /// The day it comes out, as a calendar date (its time is midnight).
+  final DateTime airDate;
+
+  /// Out from the day after its date: the dates are the shows' broadcast
+  /// days, and an app can list an episode up to a day later.
+  bool isOut(DateTime now) => !calendarDay(now).isBefore(
+        DateTime(airDate.year, airDate.month, airDate.day + 1),
+      );
+
+  /// Whole days from [now]'s day to the air date: 0 on the day itself,
+  /// negative once it has passed.
+  int daysUntil(DateTime now) {
+    final from = calendarDay(now);
+    final to = DateTime.utc(airDate.year, airDate.month, airDate.day);
+    return to.difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+  }
+
+  /// [moment]'s calendar day on the TV's clock.
+  static DateTime calendarDay(DateTime moment) {
+    final local = moment.toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
 }
 
 /// The show's name and the episode's for an episode row. Read as some apps

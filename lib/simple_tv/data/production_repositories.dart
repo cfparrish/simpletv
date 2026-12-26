@@ -176,7 +176,9 @@ class ProductionSettingsRepository implements SettingsRepository {
 
 /// The Ruh shelves for this build, or null when the build carries no Ruh
 /// configuration (see RuhConfig): then nothing of the feature exists.
-RuhShelvesRepository? createRuhShelvesRepository(AndroidPlatformBridge bridge) {
+CachedRuhShelvesRepository? createRuhShelvesRepository(
+  AndroidPlatformBridge bridge,
+) {
   const config = RuhConfig.fromEnvironment;
   if (!config.isConfigured) return null;
   return CachedRuhShelvesRepository(
@@ -201,10 +203,14 @@ Future<SimpleTvDependencies> createProductionDependencies() async {
   final sessionTurn = (preferences.getInt(sessionTurnKey) ?? -1) + 1;
   await preferences.setInt(sessionTurnKey, sessionTurn);
   final localHistory = SharedPreferencesLocalHistoryRepository(preferences);
+  final ruhShelves = createRuhShelvesRepository(bridge);
   final deviceHistory = SharedPreferencesDeviceHistoryTracker(
     bridge,
     preferences,
     localHistory,
+    // With an account linked, a dropped show is asked about (its next
+    // episode); a build without Ruh asks nothing.
+    schedule: ruhShelves,
   );
   final appChoice = AppChoiceStore(preferences, catalog);
   final installedApps =
@@ -241,7 +247,7 @@ Future<SimpleTvDependencies> createProductionDependencies() async {
     contentChanges: bridge.contentChanges,
     homeIntents: bridge.homeIntents,
     systemServices: const AndroidSystemServices(bridge),
-    ruhShelves: createRuhShelvesRepository(bridge),
+    ruhShelves: ruhShelves,
     appChoice: installedApps,
     appIcons: AndroidAppIconSource(bridge),
   );

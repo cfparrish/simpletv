@@ -5,10 +5,13 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../domain/models.dart';
+import '../domain/repositories.dart';
 import 'ruh_client.dart';
 import 'ruh_link_controller.dart';
 import 'ruh_models.dart';
 import 'ruh_stores.dart';
+import 'ruh_title_match.dart';
 
 /// What Diagnostics and Settings show about the Ruh connection.
 @immutable
@@ -88,7 +91,7 @@ abstract interface class RuhTitleActions {
 }
 
 class CachedRuhShelvesRepository extends ChangeNotifier
-    implements RuhShelvesRepository, RuhTitleActions {
+    implements RuhShelvesRepository, RuhTitleActions, EpisodeSchedule {
   CachedRuhShelvesRepository({
     required this.client,
     required this.secureStore,
@@ -203,6 +206,55 @@ class CachedRuhShelvesRepository extends ChangeNotifier
     } on Object catch (caught) {
       _lastError = '$caught';
       return const TitleStateUnavailable();
+    }
+  }
+
+  @override
+  bool get canAsk => _secret != null;
+
+  /// Asks Ruh about [item]'s show, which its app dropped: the app's name for
+  /// it and the episode the viewer was on, with the Ruh show the TV matches
+  /// that name to (the cards' rule: the account's titles, then trending) so
+  /// Ruh need not search. Nothing is sent while the TV is not linked.
+  @override
+  Future<SeasonLookup> season(ContinueWatchingItem item) async {
+    final secret = _secret;
+    final season = item.seasonNumber;
+    final episode = item.episodeNumber;
+    if (secret == null || season == null || episode == null) {
+      return const SeasonNotKnown();
+    }
+    final matched = RuhTitleMatcher([
+      ...titles,
+      for (final shelf in _shelves)
+        if (shelf.kind == CatalogShelfKind.trending)
+          for (final title in shelf.items)
+            if (title.kind == CatalogTitleKind.show)
+              RuhKnownTitle(
+                entryId: title.entryId,
+                kind: title.kind,
+                title: title.title,
+                year: title.year,
+              ),
+    ]).match(item.title, ProgramContentType.tvSeries);
+    try {
+      final answer = await client.fetchSeason(
+        secret,
+        title: item.title,
+        entryId: matched?.entryId,
+        season: season,
+        episode: episode,
+        episodeTitle: item.episodeTitle,
+      );
+      return switch (answer) {
+        SeasonAnswered(:final season) =>
+          SeasonFound(season.season, season.airDates),
+        SeasonUnknown() => const SeasonNotKnown(),
+        SeasonUnavailable() => const SeasonLookupFailed(),
+      };
+    } on Object catch (caught) {
+      _lastError = '$caught';
+      return const SeasonLookupFailed();
     }
   }
 

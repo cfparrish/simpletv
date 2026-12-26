@@ -103,6 +103,40 @@ class KeptCardsView {
   final Set<String> showAnyway;
 }
 
+/// When a show's episodes come out, from the viewer's linked Ruh account.
+/// Without an account nothing is ever asked, and nothing leaves the TV.
+abstract interface class EpisodeSchedule {
+  /// Whether an account is linked, so asking can answer.
+  bool get canAsk;
+
+  /// The dates of the season [item] is in. [item] is the row its app last
+  /// listed: the show's name, and the episode the viewer was on.
+  Future<SeasonLookup> season(ContinueWatchingItem item);
+}
+
+sealed class SeasonLookup {
+  const SeasonLookup();
+}
+
+/// The season's episodes by number, each with the day it comes out (null
+/// when not known yet).
+class SeasonFound extends SeasonLookup {
+  const SeasonFound(this.season, this.airDates);
+
+  final int season;
+  final Map<int, DateTime?> airDates;
+}
+
+/// No account, or no show found for certain: nothing to wait for.
+class SeasonNotKnown extends SeasonLookup {
+  const SeasonNotKnown();
+}
+
+/// The ask failed (no network, a limit): it may be asked again later.
+class SeasonLookupFailed extends SeasonLookup {
+  const SeasonLookupFailed();
+}
+
 abstract interface class ArtworkRepository {
   Future<ArtworkReference> resolve(ArtworkReference artwork);
 }

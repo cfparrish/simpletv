@@ -24,6 +24,15 @@ import 'provider_rows.dart';
 ///   [droppedFinishLine] or more is Finished at once (the app dropping it
 ///   says it ended), a show whose last episode was seen there is Caught up,
 ///   and anything else Stopped where it was.
+/// - With Ruh linked ([schedule]), a show its app drops is asked about once.
+///   If the viewer was at the end of an episode, or on the newest one out
+///   (some apps save the place only now and then, and drop the row once it
+///   is watched), and the season's next episode comes out within
+///   [waitingHorizon], the card stays in Continue Watching for it, with its
+///   day ([nextEpisodeFor]): until its app lists the title again, or
+///   [outLimit] after the episode is out, when the show counts as moved on.
+///   Shows Simple TV filed under Finished before an account was linked are
+///   asked about once too. Without an account nothing is asked.
 /// - A short start ([isShortStart]) stays out of Continue Watching, and
 ///   counts as moved on [shortStartWait] after it was first seen, unless it
 ///   is watched further.
@@ -46,6 +55,7 @@ class SharedPreferencesDeviceHistoryTracker
     this.preferences,
     this.history, {
     DateTime Function()? clock,
+    this.schedule,
   }) : _clock = clock ?? DateTime.now;
 
   static const listedFinishLine = 0.95;
@@ -55,12 +65,22 @@ class SharedPreferencesDeviceHistoryTracker
   static const dropWait = Duration(hours: 24);
   static const shortStartWait = Duration(days: 7);
   static const playedAgain = Duration(seconds: 30);
+  static const waitingHorizon = Duration(days: 21);
+  static const outLimit = Duration(days: 14);
+  static const askAgainAfter = Duration(hours: 1);
 
   static const _observationsKey = 'simple_tv.device_watch_history.v1';
   static const _semanticsMigrationKey =
       'simple_tv.device_watch_history.movie_and_series_v2';
   static const _keptCardsMigrationKey =
       'simple_tv.device_watch_history.kept_cards_v3';
+  // Shows Simple TV filed under Finished before an account was linked: set
+  // once they have all been asked about; the time of the last try that
+  // could not finish, so it waits [askAgainAfter] before the next.
+  static const _waitingMigrationKey =
+      'simple_tv.device_watch_history.next_episodes_v4';
+  static const _waitingMigrationTriedKey =
+      'simple_tv.device_watch_history.next_episodes_tried_at';
   // The rows the viewer took out of history, which an earlier version kept
   // so its tracker would not archive them again while their app listed
   // them. Each entry now says whether its app lists it.
@@ -76,6 +96,10 @@ class SharedPreferencesDeviceHistoryTracker
   final LocalHistoryRepository history;
   final DateTime Function() _clock;
 
+  /// The viewer's linked Ruh account, asked when a show's next episode
+  /// comes out; null in a build without Ruh.
+  final EpisodeSchedule? schedule;
+
   @override
   Future<void> reconcile() async {
     final legacyBroughtBack = await _migrate();
@@ -84,6 +108,7 @@ class SharedPreferencesDeviceHistoryTracker
     final listed = current.values.toList(growable: false);
     final now = _clock().toUtc();
     final previous = _loadObservations();
+    await _waitForNextEpisodes(previous, listed, now);
 
     // Finished cards whose apps list something new for them go back, the
     // whole title at once. The rows that brought them back show in Continue
@@ -99,7 +124,11 @@ class SharedPreferencesDeviceHistoryTracker
             for (final item in listed)
               if (sameTitle(entry.identity, item.identity)) item,
           ];
-          return (entry: entry, matches: matches, judged: _judge(entry, matches));
+          return (
+            entry: entry,
+            matches: matches,
+            judged: _judge(entry, matches)
+          );
         }(),
     ];
     final returning = [
@@ -189,7 +218,8 @@ class SharedPreferencesDeviceHistoryTracker
       // app lists it.
       final broughtBack = legacyBroughtBack.contains(item.id) ||
           (old != null && (old.broughtBack || old.restored));
-      final returned = returnedIds.contains(item.id) || (old?.returned ?? false);
+      final returned =
+          returnedIds.contains(item.id) || (old?.returned ?? false);
       if (!broughtBack) {
         if (item.contentType == ProgramContentType.movie && atCredits(item)) {
           await archive(item, LocalDisposition.finished, listedNow: true);
@@ -266,14 +296,32 @@ class SharedPreferencesDeviceHistoryTracker
           next[entry.key] = old.missingSince(firstMissingAt);
         }
       } else if (item.isEpisodic) {
-        if (waited) {
+        var kept = old.missingSince(firstMissingAt);
+        if (kept.waitingFor == null && _mayAsk(kept, now)) {
+          kept = switch (await schedule!.season(item)) {
+            SeasonFound() && final found => kept.asked(
+                now,
+                waitingFor: nextEpisodeFor(item, found, now),
+              ),
+            SeasonNotKnown() => kept.asked(now),
+            SeasonLookupFailed() => kept.askFailed(now),
+          };
+        }
+        final waiting = kept.waitingFor;
+        if (waiting != null) {
+          if (_waitedOut(waiting, firstMissingAt, now)) {
+            await archive(item, LocalDisposition.gaveUp, listedNow: false);
+          } else {
+            next[entry.key] = kept;
+          }
+        } else if (waited) {
           await archive(
             item,
             atEnd ? LocalDisposition.caughtUp : LocalDisposition.stopped,
             listedNow: false,
           );
         } else {
-          next[entry.key] = old.missingSince(firstMissingAt);
+          next[entry.key] = kept;
         }
       }
       // Any other row (a clip, a channel, a row naming no kind) leaves with
@@ -366,6 +414,140 @@ class SharedPreferencesDeviceHistoryTracker
         duration - position <= creditsLength;
   }
 
+  /// The episode a show its app dropped at [item] waits for, or null when
+  /// it waits for none: the viewer was at the end of [item]'s episode, or
+  /// on the newest one out, and the season has a next episode with a day no
+  /// more than [waitingHorizon] away (already out counts: its app has not
+  /// listed it). A season's last episode, or one without a day, waits for
+  /// nothing.
+  static NextEpisode? nextEpisodeFor(
+    ContinueWatchingItem item,
+    SeasonFound found,
+    DateTime now,
+  ) {
+    final season = item.seasonNumber;
+    final episode = item.episodeNumber;
+    if (season == null || episode == null || found.season != season) {
+      return null;
+    }
+    final airDate = found.airDates[episode + 1];
+    if (airDate == null) return null;
+    final next = NextEpisode(
+      season: season,
+      episode: episode + 1,
+      airDate: airDate,
+    );
+    final atEnd = (item.progress ?? 0) >= droppedFinishLine;
+    final newestOut = !found.airDates.entries.any(
+      (other) =>
+          other.key > episode &&
+          other.value != null &&
+          NextEpisode(season: season, episode: other.key, airDate: other.value!)
+                  .daysUntil(now) <=
+              0,
+    );
+    if (!atEnd && !newestOut) return null;
+    if (next.daysUntil(now) > waitingHorizon.inDays) return null;
+    return next;
+  }
+
+  /// Whether a waiting card has waited [outLimit] since its episode came
+  /// out, or since its app dropped it if the episode was already out then.
+  static bool _waitedOut(
+    NextEpisode waiting,
+    DateTime droppedAt,
+    DateTime now,
+  ) {
+    DateTime day(DateTime moment) {
+      final local = NextEpisode.calendarDay(moment);
+      return DateTime.utc(local.year, local.month, local.day);
+    }
+
+    final out = DateTime.utc(
+      waiting.airDate.year,
+      waiting.airDate.month,
+      waiting.airDate.day,
+    );
+    final dropped = day(droppedAt);
+    final from = out.isAfter(dropped) ? out : dropped;
+    return !day(now).isBefore(from.add(outLimit));
+  }
+
+  /// Whether to ask about [kept]'s show now: an account is linked, the row
+  /// numbers its episode, it has not been answered, and a failed ask was
+  /// [askAgainAfter] ago or more.
+  bool _mayAsk(_ObservedWatchNext kept, DateTime now) {
+    final source = schedule;
+    final failedAt = kept.askFailedAt;
+    return source != null &&
+        source.canAsk &&
+        kept.item.seasonNumber != null &&
+        kept.item.episodeNumber != null &&
+        kept.askedAt == null &&
+        (failedAt == null || now.difference(failedAt) >= askAgainAfter);
+  }
+
+  /// Shows Simple TV itself filed as Caught up or Stopped, which their apps
+  /// no longer list: each is asked about once when an account is linked,
+  /// and one waiting for an episode goes back to Continue Watching as a
+  /// waiting card (the viewer's own moves stay where they put them).
+  Future<void> _waitForNextEpisodes(
+    Map<String, _ObservedWatchNext> observations,
+    List<ContinueWatchingItem> listed,
+    DateTime now,
+  ) async {
+    final source = schedule;
+    if (source == null ||
+        !source.canAsk ||
+        preferences.getBool(_waitingMigrationKey) == true) {
+      return;
+    }
+    final triedAt =
+        parsedDateTime(preferences.getString(_waitingMigrationTriedKey));
+    if (triedAt != null && now.difference(triedAt) < askAgainAfter) return;
+    var failed = false;
+    var changed = false;
+    for (final entry in await history.loadItems()) {
+      final card = entry.asContinueItem();
+      if (entry.byViewer ||
+          entry.listed != false ||
+          (entry.disposition != LocalDisposition.caughtUp &&
+              entry.disposition != LocalDisposition.stopped) ||
+          !card.isEpisodic ||
+          card.seasonNumber == null ||
+          card.episodeNumber == null ||
+          listed.any((row) => sameTitle(row.identity, card.identity))) {
+        continue;
+      }
+      final lookup = await source.season(card);
+      if (lookup is SeasonLookupFailed) {
+        failed = true;
+        continue;
+      }
+      if (lookup is! SeasonFound) continue;
+      final waiting = nextEpisodeFor(card, lookup, now);
+      if (waiting == null) continue;
+      await history.remove(entry.id);
+      observations[entry.id] = _ObservedWatchNext(
+        item: card,
+        firstSeenAt: entry.recordedAt ?? now,
+        lastSeenAt: now,
+        firstMissingAt: now,
+      ).asked(now, waitingFor: waiting);
+      changed = true;
+    }
+    if (changed) await _saveObservations(observations.values);
+    if (failed) {
+      await preferences.setString(
+        _waitingMigrationTriedKey,
+        now.toIso8601String(),
+      );
+    } else {
+      await preferences.setBool(_waitingMigrationKey, true);
+      await preferences.remove(_waitingMigrationTriedKey);
+    }
+  }
+
   @override
   Future<void> observe() async {
     final legacyBroughtBack = await _migrate();
@@ -437,10 +619,15 @@ class SharedPreferencesDeviceHistoryTracker
       )) {
         continue;
       }
+      if (observation.waitingFor case final waiting?) {
+        items.add(item.asWaiting(waiting));
+        continue;
+      }
       final shown = switch (observation) {
         _ when observation.restored => true,
         _ when observation.heldSince != null => false,
-        _ when observation.firstMissingAt == null &&
+        _
+            when observation.firstMissingAt == null &&
                 counts.lookLikeAReset(item) =>
           false,
         _ when isShortStart(item) => false,
@@ -591,6 +778,9 @@ class _ObservedWatchNext {
     this.broughtBack = false,
     this.restored = false,
     this.returned = false,
+    this.waitingFor,
+    this.askedAt,
+    this.askFailedAt,
   });
 
   final ContinueWatchingItem item;
@@ -615,6 +805,39 @@ class _ObservedWatchNext {
   /// shown even if it looks like a short start.
   final bool returned;
 
+  /// The next episode this dropped show's card is held for; see
+  /// [SharedPreferencesDeviceHistoryTracker.nextEpisodeFor].
+  final NextEpisode? waitingFor;
+
+  /// When the viewer's Ruh account answered for this dropped show (whether
+  /// or not it waits for anything): it is not asked again.
+  final DateTime? askedAt;
+
+  /// When asking last failed: it is asked again
+  /// [SharedPreferencesDeviceHistoryTracker.askAgainAfter] later.
+  final DateTime? askFailedAt;
+
+  /// Answered at [at], waiting for [waitingFor] or for nothing.
+  _ObservedWatchNext asked(DateTime at, {NextEpisode? waitingFor}) =>
+      _ObservedWatchNext(
+        item: item,
+        firstSeenAt: firstSeenAt,
+        lastSeenAt: lastSeenAt,
+        firstMissingAt: firstMissingAt,
+        heldSince: heldSince,
+        waitingFor: waitingFor,
+        askedAt: at,
+      );
+
+  _ObservedWatchNext askFailed(DateTime at) => _ObservedWatchNext(
+        item: item,
+        firstSeenAt: firstSeenAt,
+        lastSeenAt: lastSeenAt,
+        firstMissingAt: firstMissingAt,
+        heldSince: heldSince,
+        askFailedAt: at,
+      );
+
   /// A held card, kept fresh so the bound on observations keeps it.
   _ObservedWatchNext seenAt(DateTime value) => _ObservedWatchNext(
         item: item,
@@ -628,6 +851,9 @@ class _ObservedWatchNext {
         firstSeenAt: firstSeenAt,
         lastSeenAt: lastSeenAt,
         firstMissingAt: value,
+        waitingFor: waitingFor,
+        askedAt: askedAt,
+        askFailedAt: askFailedAt,
       );
 
   _ObservedWatchNext held(DateTime heldSince) => _ObservedWatchNext(
@@ -665,7 +891,35 @@ String _encodeObservation(_ObservedWatchNext observation) => jsonEncode({
       if (observation.broughtBack) 'broughtBack': true,
       if (observation.restored) 'restored': true,
       if (observation.returned) 'returned': true,
+      if (observation.waitingFor case final next?)
+        'waitingFor': {
+          'season': next.season,
+          'episode': next.episode,
+          'airDate': _day(next.airDate),
+        },
+      if (observation.askedAt case final at?)
+        'askedAt': at.toUtc().toIso8601String(),
+      if (observation.askFailedAt case final at?)
+        'askFailedAt': at.toUtc().toIso8601String(),
     });
+
+String _day(DateTime date) => '${date.year.toString().padLeft(4, '0')}-'
+    '${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
+
+NextEpisode? _decodeNextEpisode(Object? value) {
+  if (value is! Map) return null;
+  final season = AndroidPlatformBridge.integer(value['season']);
+  final episode = AndroidPlatformBridge.integer(value['episode']);
+  final day = value['airDate'];
+  final parsed = day is String ? DateTime.tryParse(day) : null;
+  if (season == null || episode == null || parsed == null) return null;
+  return NextEpisode(
+    season: season,
+    episode: episode,
+    airDate: DateTime(parsed.year, parsed.month, parsed.day),
+  );
+}
 
 _ObservedWatchNext? _decodeObservation(String source) {
   try {
@@ -729,6 +983,9 @@ _ObservedWatchNext? _decodeObservation(String source) {
       broughtBack: value['broughtBack'] == true,
       restored: value['restored'] == true,
       returned: value['returned'] == true,
+      waitingFor: _decodeNextEpisode(value['waitingFor']),
+      askedAt: parsedDateTime(value['askedAt']),
+      askFailedAt: parsedDateTime(value['askFailedAt']),
     );
   } on FormatException {
     return null;

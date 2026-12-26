@@ -262,6 +262,21 @@ one row at a time and moves by these rules:
   Finished (at once, without the wait: the app dropping it near its end says
   it ended), a series whose last episode was seen there is Caught up, and
   anything else is Stopped where it was ("Stopped at S2 · E5").
+- With Ruh linked, a show its app drops is asked about once, at the drop: the
+  TV sends Ruh the show's name (and the Ruh show it matches, if any) and the
+  episode the viewer was on, and Ruh's `tv-episodes` function answers with
+  that season's episodes and their days, read from TMDB at the time and not
+  stored. If the viewer was at the end of the episode, or on the newest one
+  out (some apps save the place only now and then and drop the row once it
+  is watched), and the next episode comes out within three weeks, the card
+  stays in Continue Watching: dimmed, with the day on it ("E9 · Tomorrow",
+  "E3 · Jan 3"), never as the first card, and playing the episode it was on.
+  When the app lists the next episode its own card takes over; a card whose
+  episode is out but not listed reads "E3 is out" from the day after, and two
+  weeks later the show counts as moved on. A season's last episode, a longer
+  break, or no answer leaves the rules above. A failed ask is tried again an
+  hour later, and shows Simple TV filed under Finished before an account was
+  linked are asked about once. Without Ruh, nothing is asked.
 - A short start (a movie or a season-one episode-one played for under two
   minutes) stays out of Continue Watching and is moved on a week after it was
   first seen, unless it is watched further.

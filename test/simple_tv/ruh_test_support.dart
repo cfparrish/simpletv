@@ -188,6 +188,22 @@ class FakeRuhClient implements RuhClient {
     calls.add(call);
     return await (writeAnswer?.call(call) ?? const TitleWriteSaved());
   }
+
+  /// Unknown unless a test sets an answer.
+  SeasonResult Function(String title, String? entryId)? seasonAnswer;
+
+  @override
+  Future<SeasonResult> fetchSeason(
+    String secret, {
+    required String title,
+    String? entryId,
+    required int season,
+    required int episode,
+    String? episodeTitle,
+  }) async {
+    calls.add('season:$secret:$title:$entryId:$season:$episode');
+    return seasonAnswer?.call(title, entryId) ?? const SeasonUnknown();
+  }
 }
 
 /// Hands back canned HTTP answers and records what was posted.
@@ -205,5 +221,14 @@ class FakeTransport implements RuhTransport {
   ) async {
     posts.add((function, body));
     return answer(function, body);
+  }
+
+  @override
+  Future<RuhRpcResponse> postFunction(
+    String function,
+    Map<String, Object?> body,
+  ) async {
+    posts.add(('functions/$function', body));
+    return answer('functions/$function', body);
   }
 }

@@ -13,7 +13,8 @@ import 'ruh_models.dart';
 /// The Ruh calls the television makes, and the transport under them.
 ///
 /// Every call is a POST to `<origin>/rest/v1/rpc/<function>` with the
-/// publishable key in the headers. The transport talks to exactly one host
+/// publishable key in the headers, except the next-episode ask, which goes to
+/// the `tv-episodes` edge function at `<origin>/functions/v1/tv-episodes`. The transport talks to exactly one host
 /// (the configured origin) over https, never follows a redirect, gives up
 /// after [ruhRequestTimeout] and refuses a body over [ruhMaxResponseBytes].
 
@@ -33,6 +34,7 @@ Duration atLeast(Duration value, Duration floor) =>
     value < floor ? floor : value;
 
 final RegExp _functionNamePattern = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
+final RegExp _edgeFunctionNamePattern = RegExp(r'^[a-z][a-z0-9-]{0,63}$');
 
 sealed class LinkStartResult {
   const LinkStartResult();
@@ -152,6 +154,27 @@ class TitleWriteRefused extends TitleWriteResult {
   final String reason;
 }
 
+sealed class SeasonResult {
+  const SeasonResult();
+}
+
+/// The season's episodes and their days.
+class SeasonAnswered extends SeasonResult {
+  const SeasonAnswered(this.season);
+
+  final RuhSeason season;
+}
+
+/// Ruh found no show for certain, or the TV is no longer linked.
+class SeasonUnknown extends SeasonResult {
+  const SeasonUnknown();
+}
+
+/// No answer this time (no network, a limit, a server error).
+class SeasonUnavailable extends SeasonResult {
+  const SeasonUnavailable();
+}
+
 abstract interface class RuhClient {
   Future<LinkStartResult> startLink();
 
@@ -170,6 +193,19 @@ abstract interface class RuhClient {
     String titleId,
     String listId, {
     required bool inList,
+  });
+
+  /// The dates of one season of a show, for a show its app dropped: [title]
+  /// is the app's name for it, [entryId] the Ruh show the TV matched it to
+  /// (when it did), and [season], [episode] and [episodeTitle] the episode
+  /// the viewer was on.
+  Future<SeasonResult> fetchSeason(
+    String secret, {
+    required String title,
+    String? entryId,
+    required int season,
+    required int episode,
+    String? episodeTitle,
   });
 }
 
@@ -192,6 +228,12 @@ class RuhRpcResponse {
 
 abstract interface class RuhTransport {
   Future<RuhRpcResponse> post(String function, Map<String, Object?> body);
+
+  /// A POST to one of Ruh's edge functions instead of an RPC.
+  Future<RuhRpcResponse> postFunction(
+    String function,
+    Map<String, Object?> body,
+  );
 }
 
 /// Maps the RPC answers onto results. Pure apart from the transport, so tests
@@ -313,6 +355,38 @@ class RuhRpcClient implements RuhClient {
         'p_in': inList,
       }));
 
+  @override
+  Future<SeasonResult> fetchSeason(
+    String secret, {
+    required String title,
+    String? entryId,
+    required int season,
+    required int episode,
+    String? episodeTitle,
+  }) async {
+    final response = await transport.postFunction('tv-episodes', {
+      'secret': secret,
+      'title': title,
+      if (entryId != null) 'entry_id': entryId,
+      'season': season,
+      'episode': episode,
+      if (episodeTitle != null) 'episode_title': episodeTitle,
+    });
+    if (!response.isSuccess) return const SeasonUnavailable();
+    final json = _object(response);
+    switch (_string(json['status'])) {
+      case 'ok':
+        final answer = RuhSeason.fromJson(json);
+        return answer == null || answer.season != season
+            ? const SeasonUnavailable()
+            : SeasonAnswered(answer);
+      case 'unknown' || 'unlinked':
+        return const SeasonUnknown();
+      default:
+        return const SeasonUnavailable();
+    }
+  }
+
   static TitleWriteResult _write(RuhRpcResponse response) {
     if (response.statusCode == HttpStatus.tooManyRequests) {
       return const TitleWriteRefused('limited');
@@ -395,15 +469,26 @@ class HttpRuhTransport implements RuhTransport {
   Future<RuhRpcResponse> post(
     String function,
     Map<String, Object?> body,
-  ) async {
+  ) {
     if (!_functionNamePattern.hasMatch(function)) {
       throw ArgumentError.value(function, 'function');
     }
-    final uri = _origin.replace(
-      path: '/rest/v1/rpc/$function',
-      query: null,
-      fragment: null,
-    );
+    return _send('/rest/v1/rpc/$function', body);
+  }
+
+  @override
+  Future<RuhRpcResponse> postFunction(
+    String function,
+    Map<String, Object?> body,
+  ) {
+    if (!_edgeFunctionNamePattern.hasMatch(function)) {
+      throw ArgumentError.value(function, 'function');
+    }
+    return _send('/functions/v1/$function', body);
+  }
+
+  Future<RuhRpcResponse> _send(String path, Map<String, Object?> body) async {
+    final uri = _origin.replace(path: path, query: null, fragment: null);
     final client = HttpClient()
       ..connectionTimeout = ruhRequestTimeout
       ..autoUncompress = true;

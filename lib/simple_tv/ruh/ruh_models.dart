@@ -17,6 +17,40 @@ final RegExp youtubeVideoIdPattern = RegExp(r'^[A-Za-z0-9_-]{11}$');
 
 enum CatalogTitleKind { movie, show, unknown }
 
+/// One season of a show: each episode's number with the day it comes out
+/// (null when not known yet), from the tv-episodes function.
+@immutable
+class RuhSeason {
+  const RuhSeason({required this.season, required this.airDates});
+
+  final int season;
+  final Map<int, DateTime?> airDates;
+
+  static final _day = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+  static RuhSeason? fromJson(Map<String, Object?> json) {
+    final season = json['season'];
+    final episodes = json['episodes'];
+    if (season is! int || season < 1 || episodes is! List) return null;
+    final airDates = <int, DateTime?>{};
+    for (final episode in episodes.take(500)) {
+      if (episode is! Map) continue;
+      final number = episode['number'];
+      if (number is! int || number < 1) continue;
+      final day = episode['air_date'];
+      final match = day is String ? _day.firstMatch(day) : null;
+      airDates[number] = match == null
+          ? null
+          : DateTime(
+              int.parse(match.group(1)!),
+              int.parse(match.group(2)!),
+              int.parse(match.group(3)!),
+            );
+    }
+    return RuhSeason(season: season, airDates: airDates);
+  }
+}
+
 /// A shelf's kind: the account's Up next list, another of its lists, or the
 /// week's trending titles, which the server sends every TV after the lists
 /// and the TV splits by what its own apps can play (ruh_trending.dart).

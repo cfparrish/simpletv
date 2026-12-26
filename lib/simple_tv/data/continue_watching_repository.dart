@@ -100,6 +100,12 @@ class AndroidContinueWatchingRepository implements ContinueWatchingRepository {
           );
         },
       );
+      // A card waiting for an episode not out yet is never first: the card
+      // the row opens on always plays.
+      if (items.isNotEmpty && items.first.waitingAt(now)) {
+        final playable = items.indexWhere((item) => !item.waitingAt(now));
+        if (playable > 0) items.insert(0, items.removeAt(playable));
+      }
       if (activityChanged) await _saveActivity(activity);
       return items;
     } on PlatformException {

@@ -24,8 +24,9 @@ background.
 ![New: the focused title fills the top of the screen above its row](docs/images/new.png)
 
 If you use the [Ruh](https://ruhview.com) app, you can also link your account:
-your Ruh lists and the week's trending titles appear on the TV, and you can
-rate titles from the couch.
+your Ruh lists and the week's trending titles appear on the TV, you can rate
+titles from the couch, and a show you are caught up on stays in Continue
+Watching, dimmed, with the day its next episode comes out.
 
 The screenshots show Simple TV's demo content, not anyone's real viewing.
 
@@ -117,9 +118,12 @@ cannot run on them. A Google TV box plugged into one of those TVs works.
   receives the names of your other lists, the titles in them and your ratings,
   so it can mark and rate what you watch; it can rate titles and add or remove
   them from your lists. What you watch is matched to your Ruh titles on the TV:
-  Ruh learns of a title only when you open its panel. Disconnecting in the Ruh
-  app ends the TV's access at once; disconnecting on the TV makes it forget the
-  link.
+  Ruh learns of a title when you open its panel, and when an app drops a show
+  you were watching, when the TV sends Ruh the show's name and the episode you
+  were on to learn when the next episode comes out. Ruh looks that up on TMDB
+  and keeps nothing of it. Without Ruh linked, nothing is sent. Disconnecting
+  in the Ruh app ends the TV's access at once; disconnecting on the TV makes it
+  forget the link.
 - Watch, on a title's panel, opens the TV's own search for that title.
 
 ## Build it and change it
@@ -163,13 +167,13 @@ Simple TV is free software under the GNU General Public License, version 3 or
 later (see [LICENSE](LICENSE)), based on FLauncher by Étienne Fesser and
 LTvLauncher by LeanBitLab.
 
-Title details on the Ruh shelves come from TMDB: this product uses the TMDB API
-but is not endorsed or certified by TMDB. Streaming availability is from
-JustWatch. The typeface is Figtree, copyright 2022 The Figtree Project
-Authors, under the SIL Open Font License 1.1 (`assets/fonts/`, licence text
-beside the font). The bundled backgrounds are paintings by Albert Bierstadt
-and J. M. W. Turner, in the public domain. The sample pictures that only the
-demo mode (`SIMPLE_TV_FIXTURES`) and the screenshots show are AI-generated. The
-TMDB logo in `assets/simple_tv/credits/` is TMDB's; its source and the font's
-are recorded in `SOURCES.md` beside it. The same credits are shown in Settings,
-under About and credits.
+Title details on the Ruh shelves, and the days next episodes come out, come
+from TMDB: this product uses the TMDB API but is not endorsed or certified by
+TMDB. Streaming availability is from JustWatch. The typeface is Figtree,
+copyright 2022 The Figtree Project Authors, under the SIL Open Font License 1.1
+(`assets/fonts/`, licence text beside the font). The bundled backgrounds are
+paintings by Albert Bierstadt and J. M. W. Turner, in the public domain. The
+sample pictures that only the demo mode (`SIMPLE_TV_FIXTURES`) and the
+screenshots show are AI-generated. The TMDB logo in `assets/simple_tv/credits/`
+is TMDB's; its source and the font's are recorded in `SOURCES.md` beside it.
+The same credits are shown in Settings, under About and credits.

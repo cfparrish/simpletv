@@ -14,7 +14,9 @@ import '../widgets/tv_focus_surface.dart';
 /// A Continue Watching card: the provider's artwork with its playback
 /// progress, and under the card while it is focused, the title on one line
 /// and the episode and time left on the next. The Ruh dot marks a title on
-/// Ruh, whose panel has Rate and Lists.
+/// Ruh, whose panel has Rate and Lists. A card held for a show's next
+/// episode ([ContinueWatchingItem.nextEpisode]) shows that episode and its
+/// day on the picture instead of the progress, dimmed until it is out.
 class ContinueCard extends StatefulWidget {
   const ContinueCard({
     super.key,
@@ -40,8 +42,12 @@ class ContinueCard extends StatefulWidget {
   final KeyEventResult Function(FocusNode, KeyEvent) onKeyEvent;
 
   /// `S2 · E4 · 21 min left`, or the episode title when the provider gives
-  /// no numbers; null when nothing beyond the title is known.
-  static String? caption(ContinueWatchingItem item) {
+  /// no numbers; null when nothing beyond the title is known. A card held
+  /// for a next episode says that episode instead ([waitingCaption]).
+  static String? caption(ContinueWatchingItem item, {DateTime? now}) {
+    if (item.nextEpisode case final next?) {
+      return waitingCaption(next, now ?? DateTime.now());
+    }
     final parts = <String>[
       if (episodeLabel(
         seasonNumber: item.seasonNumber,
@@ -60,8 +66,109 @@ class ContinueCard extends StatefulWidget {
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
+  /// On a waiting card's picture: the episode and its day, named within the
+  /// week (`E9 · Today`, `E9 · Tomorrow`, `E9 · Sunday`) and dated after it
+  /// (`E3 · Jan 3`); `E3 is out` once it is.
+  static String waitingBadge(NextEpisode next, DateTime now) {
+    if (next.isOut(now)) return 'E${next.episode} is out';
+    final days = next.daysUntil(now);
+    final day = switch (days) {
+      <= 0 => 'Today',
+      1 => 'Tomorrow',
+      < 7 => _weekdays[next.airDate.weekday - 1],
+      _ => '${_months[next.airDate.month - 1]} ${next.airDate.day}',
+    };
+    return 'E${next.episode} · $day';
+  }
+
+  /// Under a focused waiting card: `Next: S1 · E3 · Sunday, Jan 3`, or
+  /// `S1 · E3 is out`.
+  static String waitingCaption(NextEpisode next, DateTime now) {
+    final episode = 'S${next.season} · E${next.episode}';
+    if (next.isOut(now)) return '$episode is out';
+    final date = next.airDate;
+    return 'Next: $episode · ${_weekdays[date.weekday - 1]}, '
+        '${_months[date.month - 1]} ${date.day}';
+  }
+
+  static const _weekdays = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+  static const _months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  /// A waiting card's picture until its episode is out: greyed and darker,
+  /// a little less so while focused.
+  static ColorFilter dimmed({required bool focused}) {
+    final grey = focused ? 0.45 : 0.6;
+    final light = focused ? 0.66 : 0.48;
+    final keep = 1 - grey;
+    const r = 0.2126;
+    const g = 0.7152;
+    const b = 0.0722;
+    // Each output channel: its share of the grey, plus what it keeps of itself.
+    List<double> row(int index) => [
+          light * (r * grey + (index == 0 ? keep : 0)),
+          light * (g * grey + (index == 1 ? keep : 0)),
+          light * (b * grey + (index == 2 ? keep : 0)),
+          0,
+          0,
+        ];
+    return ColorFilter.matrix([...row(0), ...row(1), ...row(2), 0, 0, 0, 1, 0]);
+  }
+
   @override
   State<ContinueCard> createState() => _ContinueCardState();
+}
+
+/// The pill on a waiting card's picture: the next episode and its day.
+class _WaitingBadge extends StatelessWidget {
+  const _WaitingBadge({required this.label, required this.metrics});
+
+  final String label;
+  final TvMetrics metrics;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: TvColors.surfaceStrong,
+          borderRadius: BorderRadius.circular(metrics.px(999)),
+          border: Border.all(color: TvColors.hairline, width: metrics.px(1)),
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: metrics.px(14),
+            vertical: metrics.px(6),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: tvText(
+              size: metrics.px(19),
+              weight: FontWeight.w700,
+              height: 1.2,
+            ),
+          ),
+        ),
+      );
 }
 
 class _ContinueCardState extends State<ContinueCard> {
@@ -173,6 +280,14 @@ class _ContinueCardState extends State<ContinueCard> {
   @override
   Widget build(BuildContext context) {
     final metrics = widget.metrics;
+    final now = DateTime.now();
+    final next = widget.item.nextEpisode;
+    final art = CardArt(
+      artwork: widget.item.artwork,
+      title: widget.item.title,
+      metrics: metrics,
+      fallbackLabel: widget.item.providerName,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -190,19 +305,29 @@ class _ContinueCardState extends State<ContinueCard> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                CardArt(
-                  artwork: widget.item.artwork,
-                  title: widget.item.title,
-                  metrics: metrics,
-                  fallbackLabel: widget.item.providerName,
-                ),
+                if (widget.item.waitingAt(now))
+                  ColorFiltered(
+                    colorFilter: ContinueCard.dimmed(focused: _focused),
+                    child: art,
+                  )
+                else
+                  art,
                 if (widget.onRuh)
                   Positioned(
                     top: metrics.px(14),
                     right: metrics.px(14),
                     child: RuhCardDot(metrics: metrics),
                   ),
-                if (widget.item.progress case final progress?)
+                if (next != null)
+                  Positioned(
+                    left: metrics.px(14),
+                    bottom: metrics.px(14),
+                    child: _WaitingBadge(
+                      label: ContinueCard.waitingBadge(next, now),
+                      metrics: metrics,
+                    ),
+                  )
+                else if (widget.item.progress case final progress?)
                   Positioned(
                     left: metrics.px(14),
                     right: metrics.px(14),
