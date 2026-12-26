@@ -7,8 +7,10 @@
 // seen there is Caught up); a next episode under a new row or a slightly
 // different name moves nothing; a card in Finished goes back to Continue
 // Watching when its app lists something new for it (the title again, another
-// episode, the title played on), and a finished movie listed again at its
-// end stays; a short start is moved on a week after it was first seen; an
+// episode, the title played on; a show on its newest episode comes back with
+// the next one, wherever its app last saved the place), and a finished movie
+// listed again at its end stays; a short start is moved on a week after it
+// was first seen; an
 // app's rows vanishing together move nothing; where a row got to while
 // another app was in front counts; entries older versions stored are judged
 // again; one title keeps one Finished card; a Finished movie played again
@@ -153,6 +155,57 @@ void main() {
     shown = await world.shown();
     expect(shown.finished, isEmpty);
     expect(shown.continueWatching, ['Series']);
+  });
+
+  test("a show on its newest episode comes back when its app lists the next "
+      "one, wherever the app last saved the place", () async {
+    // The shapes two apps publish: Paramount+ saved 1:42 of a 54-minute
+    // episode and then dropped the row once it was watched (so Simple TV
+    // filed it Stopped); HBO Max dropped a row seen at its end (Caught up). Each lists the next episode as a new row, and HBO Max's
+    // new-episode row has no place at all.
+    final world = await _World.create();
+    world.rows = [
+      _row(1, 'Dexter: Resurrection',
+          package: 'paramount', position: 1.7, duration: 54, season: 2,
+          episode: 8),
+      _row(2, "Harry Potter and the Philosopher's Stone",
+          package: 'hbo', position: 62.5, duration: 62.75, season: 1,
+          episode: 2, kind: 1),
+    ];
+    await world.pass();
+    world.rows = [];
+    await world.pass();
+    world.advance(const Duration(hours: 25));
+    await world.pass();
+    final labels = {
+      for (final entry in await world.history.loadItems())
+        entry.title: HistoryCard.label(entry),
+    };
+    expect(labels, {
+      'Dexter: Resurrection': 'Stopped at S2 · E8',
+      "Harry Potter and the Philosopher's Stone": 'Caught up',
+    });
+
+    world.advance(const Duration(days: 6));
+    world.rows = [
+      _row(3, 'Dexter: Resurrection',
+          package: 'paramount', position: 0, duration: 55, season: 2,
+          episode: 9, kind: 1),
+      {
+        ..._row(4, "Harry Potter and the Philosopher's Stone",
+            package: 'hbo', duration: 60, season: 1, episode: 3, kind: 2),
+        'positionMillis': null,
+      },
+    ];
+    await world.pass();
+    final shown = await world.shown();
+    expect(shown.finished, isEmpty);
+    expect(
+      shown.continueWatching,
+      unorderedEquals(
+          ['Dexter: Resurrection', "Harry Potter and the Philosopher's Stone"]),
+    );
+    expect(shown.kept, isEmpty, reason: "the apps' own rows, not held cards");
   });
 
   test('a next episode under a new row, or a slightly different name, moves '
