@@ -1,7 +1,7 @@
 name: simple_tv_launcher
 description: Simple TV, a calm, local-first home screen for Google TV and Android TV.
 
-version: 1.0.1+2
+version: 1.0.2+3
 
 environment:
   sdk: ">=3.4.3"
