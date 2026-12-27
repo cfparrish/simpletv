@@ -3,7 +3,8 @@
 // WebP files only, none over the size limit, no more than the count limit;
 // a missing folder, or none, leaves the paintings; the folder's path is
 // what Settings shows, or none when the TV gives none; a picture is drawn
-// from its file, at the screen's width. The background's setting and the
+// from its file, at the screen's width in device pixels (a TV at twice the
+// density decodes it at 1920, not the 960 Flutter reports). The background's setting and the
 // picture shown last are kept, and an unknown stored choice is Pictures.
 // WHY: viewers keep their own pictures on the TV, sized for it, in a folder
 // Simple TV reads.
@@ -122,18 +123,28 @@ void main() {
         BackgroundSource.pictures);
   });
 
-  testWidgets('a picture is drawn from its file at the screen width',
-      (tester) async {
+  testWidgets(
+      'a picture is drawn from its file at the screen width in device '
+      'pixels', (tester) async {
+    // A TV whose interface is 1920 x 1080 at twice the density (Sony's are):
+    // Flutter sees 960 x 540. Decoded at 1280 and stretched, every picture
+    // was soft.
     final path = '${folder.path}${Platform.pathSeparator}a.jpg';
     await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: HomeBackground(
-          selection: BackgroundSelection(
-            filePath: path,
-            description: 'Background picture',
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(960, 540),
+          devicePixelRatio: 2,
+        ),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: HomeBackground(
+            selection: BackgroundSelection(
+              filePath: path,
+              description: 'Background picture',
+            ),
+            metrics: TvMetrics.fromAvailable(const Size(960, 540)),
           ),
-          metrics: TvMetrics.fromAvailable(const Size(1920, 1080)),
         ),
       ),
     );
@@ -141,6 +152,15 @@ void main() {
     final provider = image.image as ResizeImage;
     expect((provider.imageProvider as FileImage).file.path, path);
     expect(provider.width, 1920);
+  });
+
+  test('the decode width is the screen in device pixels, within bounds', () {
+    expect(HomeBackground.decodeWidth(960, 2), 1920);
+    expect(HomeBackground.decodeWidth(1920, 1), 1920);
+    expect(HomeBackground.decodeWidth(1280, 1.5), 1920);
+    expect(HomeBackground.decodeWidth(1920, 2), 3840);
+    expect(HomeBackground.decodeWidth(1920, 3), 3840);
+    expect(HomeBackground.decodeWidth(640, 1), 1280);
   });
 }
 

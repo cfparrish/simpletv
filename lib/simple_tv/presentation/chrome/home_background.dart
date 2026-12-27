@@ -1,7 +1,6 @@
 /* Simple TV - GPL-3.0-or-later */
 
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -30,19 +29,28 @@ class HomeBackground extends StatelessWidget {
     ),
   );
 
+  /// The width to decode a picture at: the screen's width in device pixels,
+  /// so it is drawn pixel for pixel. [canvasWidth] is in logical pixels: a
+  /// TV that draws its interface at 1920 x 1080 with twice the density
+  /// reports 960, and decoding at that (or at 1280) and stretching to 1920
+  /// left every picture soft. Never below 1280, never above 3840.
+  static int decodeWidth(double canvasWidth, double devicePixelRatio) =>
+      (canvasWidth * devicePixelRatio).round().clamp(1280, 3840);
+
   @override
   Widget build(BuildContext context) {
     if (selection == null) return _plain;
+    final width = decodeWidth(
+      metrics.canvasSize.width,
+      MediaQuery.devicePixelRatioOf(context),
+    );
     if (selection!.filePath case final path?) {
       // Decoded at the screen's width however big the file, and the plain
       // ground if the file has gone or will not decode.
       return Image.file(
         File(path),
         fit: BoxFit.cover,
-        cacheWidth: math.min(
-          1920,
-          math.max(1280, metrics.canvasSize.width.round()),
-        ),
+        cacheWidth: width,
         filterQuality: FilterQuality.medium,
         semanticLabel: selection!.description,
         errorBuilder: (_, __, ___) => _plain,
@@ -58,10 +66,7 @@ class HomeBackground extends StatelessWidget {
           key: ValueKey(selection!.description),
           fit: BoxFit.cover,
           gaplessPlayback: true,
-          cacheWidth: math.min(
-            1920,
-            math.max(1280, metrics.canvasSize.width.round()),
-          ),
+          cacheWidth: width,
           filterQuality: FilterQuality.medium,
           semanticLabel: selection!.description,
         ),
@@ -70,10 +75,7 @@ class HomeBackground extends StatelessWidget {
     return Image.asset(
       selection!.assetPath!,
       fit: BoxFit.cover,
-      cacheWidth: math.min(
-        1920,
-        math.max(1280, metrics.canvasSize.width.round()),
-      ),
+      cacheWidth: width,
       filterQuality: FilterQuality.medium,
       semanticLabel: selection!.description,
     );
