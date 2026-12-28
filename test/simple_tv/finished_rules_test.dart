@@ -1090,6 +1090,62 @@ void main() {
       expect(schedule.asked, hasLength(2), reason: 'each asked once');
     });
 
+    test('a waiting card brought back from Finished stays through the '
+        "launcher's own looks, away and back", () async {
+      final schedule = _FakeSchedule()..canAsk = false;
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (item) => item.title == 'Waiting Show'
+          ? season(1, {2: day(world, -1), 3: day(world, 7)})
+          : season(2, {8: day(world, -7), 9: day(world, 1)});
+      world.rows = [
+        _row(1, 'Waiting Show',
+            package: 'hbo', position: 59, duration: 60, season: 1, episode: 2),
+        _row(2, 'Airing Show',
+            package: 'paramount', position: 2, duration: 54, season: 2,
+            episode: 8),
+      ];
+      await world.pass();
+      world.rows = [];
+      await world.pass();
+      world.advance(const Duration(hours: 25));
+      await world.pass();
+      expect((await world.shown()).finished, hasLength(2));
+
+      schedule.canAsk = true;
+      final changes = StreamController<String>();
+      addTearDown(changes.close);
+      final controller = await world.controller(changes: changes.stream);
+      List<String> waiting() => [
+            for (final card in controller.continueWatching)
+              if (card.nextEpisode != null) card.title,
+          ];
+      expect(waiting(), unorderedEquals(['Waiting Show', 'Airing Show']));
+
+      // Away in another app, which lists the airing show's new episode.
+      controller.suspendRefreshes();
+      world.rows = [
+        _row(3, 'Airing Show',
+            package: 'paramount', position: 0, duration: 55, season: 2,
+            episode: 9),
+      ];
+      changes.add('providerContentChanged');
+      await Future<void>.delayed(
+          HomeController.observeDelay + const Duration(milliseconds: 50));
+      await pumpEventQueue();
+      world.advance(const Duration(minutes: 50));
+      await controller.resumeRefreshes();
+      await world.settle(controller);
+      expect(waiting(), ['Waiting Show']);
+      expect(controller.continueWatching.map((card) => card.title),
+          containsAll(['Waiting Show', 'Airing Show']));
+
+      world.advance(const Duration(hours: 2));
+      await world.settle(controller);
+      expect(waiting(), ['Waiting Show']);
+      expect(controller.history, isEmpty);
+      controller.dispose();
+    });
+
     test('a card waiting for an episode not out yet is never first', () async {
       final schedule = _FakeSchedule();
       final world = await _World.create(schedule: schedule);
