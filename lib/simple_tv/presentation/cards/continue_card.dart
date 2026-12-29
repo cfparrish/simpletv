@@ -67,18 +67,25 @@ class ContinueCard extends StatefulWidget {
   }
 
   /// On a waiting card's picture: the episode and its day, named within the
-  /// week (`E9 · Today`, `E9 · Tomorrow`, `E9 · Sunday`) and dated after it
-  /// (`E3 · Jan 3`); `E3 is out` once it is.
+  /// week (`E9 · Today`, `E9 · Tomorrow`, `E9 · Sunday`) and dated after it,
+  /// with its weekday (`E3 · Jan 3 · Sun`); `E3 is out` once it is. A new
+  /// season's first episode names its season (`S2 E1 · Sunday`).
   static String waitingBadge(NextEpisode next, DateTime now) {
-    if (next.isOut(now)) return 'E${next.episode} is out';
+    // A first episode is a new season's: it names the season.
+    final episode = next.episode == 1
+        ? 'S${next.season} E1'
+        : 'E${next.episode}';
+    if (next.isOut(now)) return '$episode is out';
     final days = next.daysUntil(now);
+    final date = next.airDate;
     final day = switch (days) {
       <= 0 => 'Today',
       1 => 'Tomorrow',
-      < 7 => _weekdays[next.airDate.weekday - 1],
-      _ => '${_months[next.airDate.month - 1]} ${next.airDate.day}',
+      < 7 => _weekdays[date.weekday - 1],
+      _ => '${_months[date.month - 1]} ${date.day} · '
+          '${_weekdays[date.weekday - 1].substring(0, 3)}',
     };
-    return 'E${next.episode} · $day';
+    return '$episode · $day';
   }
 
   /// Under a focused waiting card: `Next: S1 · E3 · Sunday, Jan 3`, or

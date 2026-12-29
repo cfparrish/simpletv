@@ -95,12 +95,20 @@ abstract interface class KeptCards {
 
 @immutable
 class KeptCardsView {
-  const KeptCardsView({this.items = const [], this.showAnyway = const {}});
+  const KeptCardsView({
+    this.items = const [],
+    this.showAnyway = const {},
+    this.waiting = const {},
+  });
 
   static const empty = KeptCardsView();
 
   final List<ContinueWatchingItem> items;
   final Set<String> showAnyway;
+
+  /// Rows their apps still list, at the end of an episode whose next one is
+  /// still to come: shown waiting for it, by row id.
+  final Map<String, NextEpisode> waiting;
 }
 
 /// When a show's episodes come out, from the viewer's linked Ruh account.
@@ -119,12 +127,13 @@ sealed class SeasonLookup {
 }
 
 /// The season's episodes by number, each with the day it comes out (null
-/// when not known yet).
+/// when not known yet), and the day the next season starts when known.
 class SeasonFound extends SeasonLookup {
-  const SeasonFound(this.season, this.airDates);
+  const SeasonFound(this.season, this.airDates, {this.nextSeasonStart});
 
   final int season;
   final Map<int, DateTime?> airDates;
+  final DateTime? nextSeasonStart;
 }
 
 /// No account, or no show found for certain: nothing to wait for.

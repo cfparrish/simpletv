@@ -174,6 +174,11 @@ class ContinueWatchingItem {
   ContinueWatchingItem asWaiting(NextEpisode next) =>
       _copy(kept: true, nextEpisode: next);
 
+  /// This row, which its app still lists, waiting for its show's next
+  /// episode.
+  ContinueWatchingItem withNextEpisode(NextEpisode next) =>
+      _copy(nextEpisode: next);
+
   ContinueWatchingItem _copy({
     ArtworkReference? artwork,
     bool? kept,

@@ -462,11 +462,13 @@ class HomeController extends ChangeNotifier {
       ];
       for (final entry in entries) {
         final card = entry.asContinueItem();
-        await dependencies.localHistory.remove(entry.id);
+        // Held first, then out of Finished: closed between the two, the
+        // card is still in Finished rather than in neither row.
         await dependencies.deviceHistory.bringBack(
           card,
           listed: _providerContinueIds.contains(entry.id),
         );
+        await dependencies.localHistory.remove(entry.id);
         await dependencies.continueWatching.recordLaunch(card);
       }
       await _reloadHistory();

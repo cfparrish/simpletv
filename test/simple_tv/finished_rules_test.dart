@@ -19,9 +19,10 @@
 // next episode due within three weeks (asked once, again an hour after a
 // failure, never without an account), until its app lists it or two weeks
 // after it is out, never as the first card, and shows Simple TV filed under
-// Finished come back waiting once an account is linked; and through the
-// controller (one look at
-// a time, so a card leaving Finished shows at once), the viewer's own move,
+// Finished come back waiting once an account is linked (none lost, or
+// shown twice, if the launcher closes while it asks); and through the
+// controller (one look at a time, so a card leaving Finished shows at
+// once), the viewer's own move,
 // the move back (held by Simple TV when the app no longer lists the title,
 // even with the show in Finished under another row), Remove and Play (with
 // the TV's search when the app refuses its link).
@@ -861,8 +862,12 @@ void main() {
       return DateTime(today.year, today.month, today.day + offset);
     }
 
-    SeasonFound season(int number, Map<int, DateTime?> airDates) =>
-        SeasonFound(number, airDates);
+    SeasonFound season(
+      int number,
+      Map<int, DateTime?> airDates, {
+      DateTime? nextSeasonStart,
+    }) =>
+        SeasonFound(number, airDates, nextSeasonStart: nextSeasonStart);
 
     test('a show dropped on its newest episode waits for the next at once, '
         'wherever its app saved the place, until the app lists it', () async {
@@ -1090,6 +1095,349 @@ void main() {
       expect(schedule.asked, hasLength(2), reason: 'each asked once');
     });
 
+    test('an episode its app still lists at its end waits, dimmed and never '
+        'first, for a next one still to come, until the app moves on',
+        () async {
+      final schedule = _FakeSchedule();
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (_) => const SeasonLookupFailed();
+      final atEnd = _row(1, 'Show',
+          package: 'a',
+          position: 59.8,
+          duration: 60,
+          season: 1,
+          episode: 2,
+          engagement: 2000);
+      final other = _row(2, 'Other', package: 'b', position: 30, duration: 60);
+      world.rows = [atEnd, other];
+      await world.pass();
+      Future<ContinueWatchingItem> card(String title) async =>
+          (await world.continueWatching.loadItems())
+              .firstWhere((card) => card.title == title);
+      expect((await card('Show')).nextEpisode, isNull);
+      expect(schedule.asked, ['Show']);
+
+      // A failed ask is tried again an hour later, not before.
+      schedule.answer = (_) => season(1, {2: day(world, -1), 3: day(world, 6)});
+      world.advance(const Duration(minutes: 30));
+      await world.pass();
+      expect(schedule.asked, ['Show']);
+      world.advance(const Duration(minutes: 31));
+      await world.pass();
+      expect(schedule.asked, ['Show', 'Show']);
+      var cards = await world.continueWatching.loadItems();
+      var waiting = await card('Show');
+      expect(waiting.kept, isFalse, reason: 'its app still lists it');
+      expect(waiting.nextEpisode?.episode, 3);
+      expect(waiting.waitingAt(world.now), isTrue);
+      expect(cards.first.title, 'Other');
+
+      // Noted while another app is in front, and looked at again: the
+      // answer stays, and is not asked for again.
+      await world.tracker.observe();
+      await world.pass();
+      expect((await card('Show')).nextEpisode?.episode, 3);
+      expect(schedule.asked, hasLength(2));
+
+      // Its app drops it: Simple TV holds the same waiting card.
+      world.rows = [other];
+      await world.pass();
+      waiting = await card('Show');
+      expect(waiting.kept, isTrue);
+      expect(waiting.nextEpisode?.episode, 3);
+      expect(schedule.asked, hasLength(2));
+
+      // Listed again, played from earlier: an ordinary card.
+      world.rows = [
+        _row(1, 'Show',
+            package: 'a', position: 20, duration: 60, season: 1, episode: 2),
+        other,
+      ];
+      await world.pass();
+      final ordinary = await card('Show');
+      expect(ordinary.kept, isFalse);
+      expect(ordinary.nextEpisode, isNull);
+
+      // The app lists the next episode: its row is the card.
+      world.advance(const Duration(days: 7));
+      world.rows = [
+        _row(3, 'Show',
+            package: 'a',
+            position: 0,
+            duration: 60,
+            season: 1,
+            episode: 3,
+            kind: 1),
+        other,
+      ];
+      await world.pass();
+      cards = await world.continueWatching.loadItems();
+      final next = cards.singleWhere((card) => card.title == 'Show');
+      expect(next.episodeNumber, 3);
+      expect(next.nextEpisode, isNull);
+    });
+
+    test('an episode listed at its end whose next one is already out is an '
+        'ordinary card; dropped, it says the next one is out', () async {
+      final schedule = _FakeSchedule();
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (_) => season(1, {2: day(world, -10), 3: day(world, -3)});
+      world.rows = [
+        _row(1, 'Show',
+            package: 'a', position: 59.8, duration: 60, season: 1, episode: 2),
+      ];
+      await world.pass();
+      var card = (await world.continueWatching.loadItems()).single;
+      expect(card.nextEpisode, isNull);
+      expect(schedule.asked, ['Show']);
+
+      world.rows = [];
+      await world.pass();
+      card = (await world.continueWatching.loadItems()).single;
+      expect(card.kept, isTrue);
+      expect(ContinueCard.waitingBadge(card.nextEpisode!, world.now),
+          'E3 is out');
+      expect(schedule.asked, ['Show'], reason: 'asked once');
+    });
+
+    test("a season's last episode stays in Continue Watching while a later "
+        'season is out or starts within three weeks', () async {
+      final schedule = _FakeSchedule()..canAsk = false;
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (item) => season(
+            1,
+            {item.episodeNumber!: day(world, -7)},
+            nextSeasonStart: switch (item.title) {
+              'Listed Out' || 'Dropped Out' => day(world, -30),
+              'Starts Soon' => day(world, 10),
+              _ => day(world, 40),
+            },
+          );
+      world.rows = [
+        _row(1, 'Listed Out',
+            package: 'a', position: 59, duration: 60, season: 1, episode: 10),
+        _row(2, 'Dropped Out',
+            package: 'b', position: 59, duration: 60, season: 1, episode: 8),
+        _row(3, 'Starts Soon',
+            package: 'c', position: 59, duration: 60, season: 1, episode: 6),
+        _row(4, 'Starts Later',
+            package: 'd', position: 59, duration: 60, season: 1, episode: 4),
+      ];
+      await world.pass();
+      schedule.canAsk = true;
+      world.rows = [world.rows.first, world.rows.last];
+      await world.pass();
+
+      final shown = await world.shown();
+      expect(shown.finished, ['Starts Later']);
+      expect(
+        shown.continueWatching,
+        unorderedEquals(['Listed Out', 'Dropped Out', 'Starts Soon']),
+      );
+      final cards = {
+        for (final card in await world.continueWatching.loadItems())
+          card.title: card,
+      };
+      expect(cards['Listed Out']!.nextEpisode, isNull,
+          reason: "the app's own row opens the show");
+      expect(
+        ContinueCard.waitingBadge(cards['Dropped Out']!.nextEpisode!, world.now),
+        'S2 E1 is out',
+      );
+      expect(cards['Starts Soon']!.waitingAt(world.now), isTrue);
+      expect(
+        ContinueCard.waitingBadge(cards['Starts Soon']!.nextEpisode!, world.now),
+        startsWith('S2 E1 · '),
+      );
+    });
+
+    test('a special (season 0) is never asked about, listed at its end or '
+        'dropped', () async {
+      final schedule = _FakeSchedule();
+      final world = await _World.create(schedule: schedule);
+      world.rows = [
+        _row(1, 'Show',
+            package: 'a', position: 59, duration: 60, season: 0, episode: 3),
+      ];
+      await world.pass();
+      world.rows = [];
+      await world.pass();
+      world.advance(const Duration(hours: 2));
+      await world.pass();
+      expect(schedule.asked, isEmpty);
+    });
+
+    test("an episode at its end is left alone while its app lists the show's "
+        'next season under another row', () async {
+      final schedule = _FakeSchedule();
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (_) => season(1, {7: day(world, -14), 8: day(world, -7)});
+      world.rows = [
+        _row(1, 'Show',
+            package: 'a', position: 59, duration: 60, season: 1, episode: 8),
+        _row(2, 'Show',
+            package: 'a',
+            position: 0,
+            duration: 60,
+            season: 2,
+            episode: 1,
+            kind: 1),
+      ];
+      await world.pass();
+      await world.pass();
+      expect(schedule.asked, isEmpty);
+      final shown = await world.shown();
+      expect(shown.finished, isEmpty);
+      expect(shown.continueWatching, contains('Show'));
+    });
+
+    test("a season with nothing more soon is Caught up at once: listed at "
+        "its last episode's end, or dropped there", () async {
+      final schedule = _FakeSchedule()..canAsk = false;
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (item) => switch (item.title) {
+            // A last episode, and one whose next is five weeks off.
+            'Listed Show' => season(1, {7: day(world, -14), 8: day(world, -7)}),
+            _ => season(2, {4: day(world, -3), 5: day(world, 35)}),
+          };
+      world.rows = [
+        _row(1, 'Listed Show',
+            package: 'a', position: 59, duration: 60, season: 1, episode: 8),
+        _row(2, 'Dropped Show',
+            package: 'b', position: 109, duration: 120, season: 2, episode: 4),
+      ];
+      await world.pass();
+      expect((await world.shown()).finished, isEmpty);
+
+      schedule.canAsk = true;
+      world.rows = [world.rows.first];
+      await world.pass();
+      var shown = await world.shown();
+      expect(shown.finished, unorderedEquals(['Listed Show', 'Dropped Show']));
+      expect(shown.continueWatching, isEmpty);
+      expect(
+        (await world.history.loadItems())
+            .map((entry) => entry.disposition)
+            .toSet(),
+        {LocalDisposition.caughtUp},
+      );
+
+      // It stays there while its app keeps listing that last episode.
+      world.advance(const Duration(days: 2));
+      await world.pass();
+      expect((await world.shown()).finished,
+          unorderedEquals(['Listed Show', 'Dropped Show']));
+      expect(schedule.asked, hasLength(2));
+
+      // A new season listed by its app brings the show back.
+      world.rows = [
+        _row(3, 'Listed Show',
+            package: 'a',
+            position: 0,
+            duration: 60,
+            season: 2,
+            episode: 1,
+            kind: 2),
+      ];
+      await world.pass();
+      shown = await world.shown();
+      expect(shown.finished, ['Dropped Show']);
+      expect(shown.continueWatching, ['Listed Show']);
+    });
+
+    test('a launcher closed while it asks about shows in Finished loses '
+        'none of them', () async {
+      final schedule = _FakeSchedule()..canAsk = false;
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (item) => item.title == 'First Show'
+          ? season(1, {2: day(world, -1), 3: day(world, 7)})
+          : season(2, {8: day(world, -6), 9: day(world, 1)});
+      world.rows = [
+        _row(1, 'First Show',
+            package: 'a', position: 59, duration: 60, season: 1, episode: 2),
+        _row(2, 'Second Show',
+            package: 'b', position: 53, duration: 54, season: 2, episode: 8),
+      ];
+      await world.pass();
+      world.rows = [];
+      await world.pass();
+      world.advance(const Duration(hours: 25));
+      await world.pass();
+      expect((await world.shown()).finished,
+          unorderedEquals(['First Show', 'Second Show']));
+
+      // The first show is answered; the launcher closes while the second
+      // is asked about.
+      schedule
+        ..canAsk = true
+        ..answerOnly = 1;
+      unawaited(world.tracker.reconcile());
+      await pumpEventQueue();
+      var shown = await world.shown();
+      expect(
+        [...shown.finished, ...shown.kept],
+        unorderedEquals(['First Show', 'Second Show']),
+        reason: 'each show is in one row or the other',
+      );
+      final unanswered = schedule.asked.last;
+
+      // Started again, it asks about what is left in Finished, only.
+      schedule.answerOnly = null;
+      final restarted = SharedPreferencesDeviceHistoryTracker(
+        world.bridge,
+        world.preferences,
+        SharedPreferencesLocalHistoryRepository(
+          world.preferences,
+          clock: () => world.now,
+        ),
+        clock: () => world.now,
+        schedule: schedule,
+      );
+      await restarted.reconcile();
+      shown = await world.shown();
+      expect(shown.finished, isEmpty);
+      expect(shown.kept, unorderedEquals(['First Show', 'Second Show']));
+      expect(schedule.asked, hasLength(3));
+      expect(schedule.asked.last, unanswered);
+    });
+
+    test('a launcher closed after a show is held but before it leaves '
+        'Finished shows it once, and moves it on the next pass', () async {
+      final schedule = _FakeSchedule()..canAsk = false;
+      final world = await _World.create(schedule: schedule);
+      schedule.answer = (_) => season(1, {2: day(world, -1), 3: day(world, 7)});
+      world.rows = [
+        _row(1, 'Show',
+            package: 'a', position: 59, duration: 60, season: 1, episode: 2),
+      ];
+      await world.pass();
+      world.rows = [];
+      await world.pass();
+      world.advance(const Duration(hours: 25));
+      await world.pass();
+      expect((await world.shown()).finished, ['Show']);
+
+      // Closed while the Finished entry is being taken out.
+      schedule.canAsk = true;
+      final closing = SharedPreferencesDeviceHistoryTracker(
+        world.bridge,
+        world.preferences,
+        _NeverRemovingHistory(world.preferences, clock: () => world.now),
+        clock: () => world.now,
+        schedule: schedule,
+      );
+      unawaited(closing.reconcile());
+      await pumpEventQueue();
+      var shown = await world.shown();
+      expect(shown.finished, ['Show']);
+      expect(shown.continueWatching, isEmpty);
+
+      await world.pass();
+      shown = await world.shown();
+      expect(shown.finished, isEmpty);
+      expect(shown.kept, ['Show']);
+    });
+
     test('a waiting card brought back from Finished stays through the '
         "launcher's own looks, away and back", () async {
       final schedule = _FakeSchedule()..canAsk = false;
@@ -1284,11 +1632,27 @@ class _FakeSchedule implements EpisodeSchedule {
   /// The shows asked about, in order.
   final List<String> asked = [];
 
+  /// When set, only this many asks are answered; the rest never are, as
+  /// when the launcher is closed while it waits.
+  int? answerOnly;
+
   @override
-  Future<SeasonLookup> season(ContinueWatchingItem item) async {
+  Future<SeasonLookup> season(ContinueWatchingItem item) {
     asked.add(item.title);
-    return answer(item);
+    if (answerOnly case final limit? when asked.length > limit) {
+      return Completer<SeasonLookup>().future;
+    }
+    return Future.value(answer(item));
   }
+}
+
+/// Local history whose removals never finish, as when the launcher is
+/// closed while one is written.
+class _NeverRemovingHistory extends SharedPreferencesLocalHistoryRepository {
+  _NeverRemovingHistory(super.preferences, {super.clock});
+
+  @override
+  Future<void> remove(String id) => Completer<void>().future;
 }
 
 class _FakeBridge extends AndroidPlatformBridge {

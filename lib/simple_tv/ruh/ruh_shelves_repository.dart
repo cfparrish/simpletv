@@ -248,7 +248,11 @@ class CachedRuhShelvesRepository extends ChangeNotifier
       );
       return switch (answer) {
         SeasonAnswered(:final season) =>
-          SeasonFound(season.season, season.airDates),
+          SeasonFound(
+            season.season,
+            season.airDates,
+            nextSeasonStart: season.nextSeasonStart,
+          ),
         SeasonUnknown() => const SeasonNotKnown(),
         SeasonUnavailable() => const SeasonLookupFailed(),
       };

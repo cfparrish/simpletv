@@ -21,12 +21,31 @@ enum CatalogTitleKind { movie, show, unknown }
 /// (null when not known yet), from the tv-episodes function.
 @immutable
 class RuhSeason {
-  const RuhSeason({required this.season, required this.airDates});
+  const RuhSeason({
+    required this.season,
+    required this.airDates,
+    this.nextSeasonStart,
+  });
 
   final int season;
   final Map<int, DateTime?> airDates;
 
+  /// The day the following season's first episode comes out, when Ruh knows
+  /// that season and its day.
+  final DateTime? nextSeasonStart;
+
   static final _day = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+  static DateTime? _date(Object? day) {
+    final match = day is String ? _day.firstMatch(day) : null;
+    return match == null
+        ? null
+        : DateTime(
+            int.parse(match.group(1)!),
+            int.parse(match.group(2)!),
+            int.parse(match.group(3)!),
+          );
+  }
 
   static RuhSeason? fromJson(Map<String, Object?> json) {
     final season = json['season'];
@@ -37,17 +56,16 @@ class RuhSeason {
       if (episode is! Map) continue;
       final number = episode['number'];
       if (number is! int || number < 1) continue;
-      final day = episode['air_date'];
-      final match = day is String ? _day.firstMatch(day) : null;
-      airDates[number] = match == null
-          ? null
-          : DateTime(
-              int.parse(match.group(1)!),
-              int.parse(match.group(2)!),
-              int.parse(match.group(3)!),
-            );
+      airDates[number] = _date(episode['air_date']);
     }
-    return RuhSeason(season: season, airDates: airDates);
+    final next = json['next_season'];
+    return RuhSeason(
+      season: season,
+      airDates: airDates,
+      nextSeasonStart: next is Map && next['number'] == season + 1
+          ? _date(next['air_date'])
+          : null,
+    );
   }
 }
 

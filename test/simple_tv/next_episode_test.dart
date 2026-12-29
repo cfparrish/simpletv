@@ -1,7 +1,8 @@
 // WHAT: the parts of a waiting card around the tracker's rules: the day
-// on the card (Today, Tomorrow, a weekday within the week, a date after it,
-// "is out" from the day after), the line under it, when an episode counts
-// as out; Ruh's answer read (days, a missing day, nonsense dropped); the ask
+// on the card (Today, Tomorrow, a weekday within the week, a date and its
+// short weekday after it, "is out" from the day after, a new season's
+// first episode with its season), the line under it, when an episode
+// counts as out; Ruh's answer read (days, a missing day, nonsense dropped); the ask
 // as the TV sends it to the tv-episodes function and each answer mapped
 // (found, unknown, unlinked, a limit, a server error, another season); and
 // the Ruh connection sending nothing while the TV is not linked, and the
@@ -45,10 +46,16 @@ void main() {
           'E9 · Tomorrow');
       expect(ContinueCard.waitingBadge(next(2, 9, 2026, 12, 31), now),
           'E9 · Thursday');
-      expect(
-          ContinueCard.waitingBadge(next(1, 3, 2027, 1, 2), now), 'E3 · Jan 2');
-      expect(
-          ContinueCard.waitingBadge(next(1, 3, 2027, 1, 3), now), 'E3 · Jan 3');
+      expect(ContinueCard.waitingBadge(next(1, 3, 2027, 1, 2), now),
+          'E3 · Jan 2 · Sat');
+      expect(ContinueCard.waitingBadge(next(1, 3, 2027, 1, 3), now),
+          'E3 · Jan 3 · Sun');
+      expect(ContinueCard.waitingBadge(next(1, 4, 2027, 1, 13), now),
+          'E4 · Jan 13 · Wed');
+      expect(ContinueCard.waitingBadge(next(2, 1, 2026, 12, 31), now),
+          'S2 E1 · Thursday');
+      expect(ContinueCard.waitingBadge(next(2, 1, 2026, 12, 20), now),
+          'S2 E1 is out');
     });
 
     test('reads "is out" from the day after its date', () {
@@ -100,6 +107,21 @@ void main() {
     test('refuses an answer without a season or episodes', () {
       expect(RuhSeason.fromJson({'episodes': []}), isNull);
       expect(RuhSeason.fromJson({'season': 1}), isNull);
+    });
+
+    test("reads the next season's first day, only for the season after",
+        () {
+      RuhSeason read(Object? next) => RuhSeason.fromJson({
+            'season': 1,
+            'episodes': const [],
+            'next_season': next,
+          })!;
+      expect(read({'number': 2, 'air_date': '2027-03-04'}).nextSeasonStart,
+          DateTime(2027, 3, 4));
+      expect(read({'number': 2, 'air_date': null}).nextSeasonStart, isNull);
+      expect(read({'number': 3, 'air_date': '2027-03-04'}).nextSeasonStart,
+          isNull);
+      expect(read(null).nextSeasonStart, isNull);
     });
   });
 

@@ -31,8 +31,13 @@ import 'provider_rows.dart';
 ///   [waitingHorizon], the card stays in Continue Watching for it, with its
 ///   day ([nextEpisodeFor]): until its app lists the title again, or
 ///   [outLimit] after the episode is out, when the show counts as moved on.
-///   Shows Simple TV filed under Finished before an account was linked are
-///   asked about once too. Without an account nothing is asked.
+///   Seen to its end with nothing more of the season soon ([nothingSoon]),
+///   it is Caught up at once instead of after [dropWait]. An episode its
+///   app still lists in its credits is asked about the same way: Caught up
+///   at once, or shown waiting for a next episode still to come while the
+///   app lists it there. Shows Simple TV filed under Finished before an
+///   account was linked are asked about once too. Without an account
+///   nothing is asked.
 /// - A short start ([isShortStart]) stays out of Continue Watching, and
 ///   counts as moved on [shortStartWait] after it was first seen, unless it
 ///   is watched further.
@@ -220,6 +225,13 @@ class SharedPreferencesDeviceHistoryTracker
           (old != null && (old.broughtBack || old.restored));
       final returned =
           returnedIds.contains(item.id) || (old?.returned ?? false);
+      var seen = _ObservedWatchNext.listed(
+        item,
+        old,
+        now,
+        broughtBack: broughtBack,
+        returned: returned,
+      );
       if (!broughtBack) {
         if (item.contentType == ProgramContentType.movie && atCredits(item)) {
           await archive(item, LocalDisposition.finished, listedNow: true);
@@ -231,14 +243,37 @@ class SharedPreferencesDeviceHistoryTracker
           await archive(item, LocalDisposition.gaveUp, listedNow: true);
           continue;
         }
+        // An episode its app still lists at its end (some apps leave a
+        // finished one up for months) is asked about once: a season with
+        // nothing more soon is Caught up now, and a next episode still to
+        // come shows on the card until the app moves on. Not while the app
+        // lists the title under another row too (the next season's first
+        // episode, say): that row carries it.
+        if (item.isEpisodic &&
+            atCredits(item) &&
+            _mayAsk(seen, now) &&
+            !listed.any(
+              (other) =>
+                  other.id != item.id &&
+                  carries(other) &&
+                  sameTitle(item.identity, other.identity),
+            )) {
+          final lookup = await schedule!.season(item);
+          if (lookup is SeasonFound && nothingSoon(item, lookup, now)) {
+            await archive(item, LocalDisposition.caughtUp, listedNow: true);
+            continue;
+          }
+          seen = switch (lookup) {
+            SeasonFound() && final found => seen.asked(
+                now,
+                waitingFor: nextEpisodeFor(item, found, now, finished: true),
+              ),
+            SeasonNotKnown() => seen.asked(now),
+            SeasonLookupFailed() => seen.askFailed(now),
+          };
+        }
       }
-      next[item.id] = _ObservedWatchNext(
-        item: item,
-        firstSeenAt: firstSeenAt,
-        lastSeenAt: now,
-        broughtBack: broughtBack,
-        returned: returned,
-      );
+      next[item.id] = seen;
     }
 
     final counts = _ProviderCounts(previous.values, listed);
@@ -298,7 +333,14 @@ class SharedPreferencesDeviceHistoryTracker
       } else if (item.isEpisodic) {
         var kept = old.missingSince(firstMissingAt);
         if (kept.waitingFor == null && _mayAsk(kept, now)) {
-          kept = switch (await schedule!.season(item)) {
+          final lookup = await schedule!.season(item);
+          // Seen to its end, with nothing more soon: no next episode is on
+          // its way for the app to add, so there is no day to wait.
+          if (atEnd && lookup is SeasonFound && nothingSoon(item, lookup, now)) {
+            await archive(item, LocalDisposition.caughtUp, listedNow: false);
+            continue;
+          }
+          kept = switch (lookup) {
             SeasonFound() && final found => kept.asked(
                 now,
                 waitingFor: nextEpisodeFor(item, found, now),
@@ -419,8 +461,63 @@ class SharedPreferencesDeviceHistoryTracker
   /// on the newest one out, and the season has a next episode with a day no
   /// more than [waitingHorizon] away (already out counts: its app has not
   /// listed it). A season's last episode, or one without a day, waits for
-  /// nothing.
+  /// nothing. [finished] says the viewer was at the episode's end when the
+  /// caller already knows (a row its app lists in its credits).
   static NextEpisode? nextEpisodeFor(
+    ContinueWatchingItem item,
+    SeasonFound found,
+    DateTime now, {
+    bool? finished,
+  }) {
+    final season = item.seasonNumber;
+    final episode = item.episodeNumber;
+    if (season == null || episode == null || found.season != season) {
+      return null;
+    }
+    final next = _following(season, episode, found);
+    if (next == null) return null;
+    final atEnd = finished ?? (item.progress ?? 0) >= droppedFinishLine;
+    // Nothing after [item] is out yet, in its season or the next.
+    final newestOut = next.daysUntil(now) > 0 &&
+        !found.airDates.entries.any(
+          (other) =>
+              other.key > episode &&
+              other.value != null &&
+              NextEpisode(
+                    season: season,
+                    episode: other.key,
+                    airDate: other.value!,
+                  ).daysUntil(now) <=
+                  0,
+        );
+    if (!atEnd && !newestOut) return null;
+    if (next.daysUntil(now) > waitingHorizon.inDays) return null;
+    return next;
+  }
+
+  /// The episode after [episode] of [season], with its day: the season's
+  /// next one, or after the season's last, the next season's first. Null
+  /// when that episode has no day yet, or there is none.
+  static NextEpisode? _following(int season, int episode, SeasonFound found) {
+    if (found.airDates.containsKey(episode + 1)) {
+      final airDate = found.airDates[episode + 1];
+      return airDate == null
+          ? null
+          : NextEpisode(season: season, episode: episode + 1, airDate: airDate);
+    }
+    if (found.airDates.keys.any((other) => other > episode)) return null;
+    final start = found.nextSeasonStart;
+    return start == null
+        ? null
+        : NextEpisode(season: season + 1, episode: 1, airDate: start);
+  }
+
+  /// Whether Ruh's answer says nothing more of [item]'s show is coming soon:
+  /// the next episode, or after a season's last, the next season's first,
+  /// has a day more than [waitingHorizon] away, or the season is over with
+  /// no next season known to start. A later season already out is more to
+  /// watch, and an episode without a day yet is not known to be far off.
+  static bool nothingSoon(
     ContinueWatchingItem item,
     SeasonFound found,
     DateTime now,
@@ -428,27 +525,12 @@ class SharedPreferencesDeviceHistoryTracker
     final season = item.seasonNumber;
     final episode = item.episodeNumber;
     if (season == null || episode == null || found.season != season) {
-      return null;
+      return false;
     }
-    final airDate = found.airDates[episode + 1];
-    if (airDate == null) return null;
-    final next = NextEpisode(
-      season: season,
-      episode: episode + 1,
-      airDate: airDate,
-    );
-    final atEnd = (item.progress ?? 0) >= droppedFinishLine;
-    final newestOut = !found.airDates.entries.any(
-      (other) =>
-          other.key > episode &&
-          other.value != null &&
-          NextEpisode(season: season, episode: other.key, airDate: other.value!)
-                  .daysUntil(now) <=
-              0,
-    );
-    if (!atEnd && !newestOut) return null;
-    if (next.daysUntil(now) > waitingHorizon.inDays) return null;
-    return next;
+    if (_following(season, episode, found) case final next?) {
+      return next.daysUntil(now) > waitingHorizon.inDays;
+    }
+    return !found.airDates.keys.any((other) => other >= episode + 1);
   }
 
   /// Whether a waiting card has waited [outLimit] since its episode came
@@ -481,10 +563,18 @@ class SharedPreferencesDeviceHistoryTracker
     final failedAt = kept.askFailedAt;
     return source != null &&
         source.canAsk &&
-        kept.item.seasonNumber != null &&
-        kept.item.episodeNumber != null &&
+        _numbered(kept.item) &&
         kept.askedAt == null &&
         (failedAt == null || now.difference(failedAt) >= askAgainAfter);
+  }
+
+  /// Whether [item] names a season and an episode from 1 up. Ruh refuses a
+  /// season 0 (the specials some apps list) or an episode 0, and a refusal
+  /// would be asked again every hour.
+  static bool _numbered(ContinueWatchingItem item) {
+    final season = item.seasonNumber;
+    final episode = item.episodeNumber;
+    return season != null && season >= 1 && episode != null && episode >= 1;
   }
 
   /// Shows Simple TV itself filed as Caught up or Stopped, which their apps
@@ -506,7 +596,6 @@ class SharedPreferencesDeviceHistoryTracker
         parsedDateTime(preferences.getString(_waitingMigrationTriedKey));
     if (triedAt != null && now.difference(triedAt) < askAgainAfter) return;
     var failed = false;
-    var changed = false;
     for (final entry in await history.loadItems()) {
       final card = entry.asContinueItem();
       if (entry.byViewer ||
@@ -514,8 +603,7 @@ class SharedPreferencesDeviceHistoryTracker
           (entry.disposition != LocalDisposition.caughtUp &&
               entry.disposition != LocalDisposition.stopped) ||
           !card.isEpisodic ||
-          card.seasonNumber == null ||
-          card.episodeNumber == null ||
+          !_numbered(card) ||
           listed.any((row) => sameTitle(row.identity, card.identity))) {
         continue;
       }
@@ -527,16 +615,18 @@ class SharedPreferencesDeviceHistoryTracker
       if (lookup is! SeasonFound) continue;
       final waiting = nextEpisodeFor(card, lookup, now);
       if (waiting == null) continue;
-      await history.remove(entry.id);
+      // Saved before its Finished entry goes, and before the next show is
+      // asked about: a pass cut short at any point leaves each show in one
+      // row or the other, and one still in Finished is asked about again.
       observations[entry.id] = _ObservedWatchNext(
         item: card,
         firstSeenAt: entry.recordedAt ?? now,
         lastSeenAt: now,
         firstMissingAt: now,
       ).asked(now, waitingFor: waiting);
-      changed = true;
+      await _saveObservations(observations.values);
+      await history.remove(entry.id);
     }
-    if (changed) await _saveObservations(observations.values);
     if (failed) {
       await preferences.setString(
         _waitingMigrationTriedKey,
@@ -561,10 +651,10 @@ class SharedPreferencesDeviceHistoryTracker
     for (final item in current.values) {
       if (archivedIds.contains(item.id)) continue;
       final old = observations[item.id];
-      observations[item.id] = _ObservedWatchNext(
-        item: item,
-        firstSeenAt: old?.firstSeenAt ?? now,
-        lastSeenAt: now,
+      observations[item.id] = _ObservedWatchNext.listed(
+        item,
+        old,
+        now,
         broughtBack: legacyBroughtBack.contains(item.id) ||
             (old != null && (old.broughtBack || old.restored)),
         returned: old?.returned ?? false,
@@ -594,7 +684,6 @@ class SharedPreferencesDeviceHistoryTracker
   Future<KeptCardsView> keptCards(List<ContinueWatchingItem> listed) async {
     final observations = _loadObservations();
     if (observations.isEmpty) return KeptCardsView.empty;
-    final listedIds = {for (final item in listed) item.id};
     final archivedIds = {
       for (final entry in await history.loadItems()) entry.id,
     };
@@ -608,10 +697,20 @@ class SharedPreferencesDeviceHistoryTracker
     final counts = _ProviderCounts(observations.values, listed);
     final items = <ContinueWatchingItem>[];
     final showAnyway = <String>{};
+    final waitingListed = <String, NextEpisode>{};
+    final listedById = {for (final item in listed) item.id: item};
     for (final observation in observations.values) {
       final item = observation.item;
-      if (listedIds.contains(item.id)) {
+      if (listedById[item.id] case final row?) {
         if (exempt(item.id)) showAnyway.add(item.id);
+        // Waits only while the row is still at the end it was asked about,
+        // and only for an episode that was still to come then: one already
+        // out is the app's to list, and the row itself opens the show.
+        if (observation.waitingFor case final waiting?
+            when atCredits(row) &&
+                !waiting.isOut(observation.askedAt ?? _clock().toUtc())) {
+          waitingListed[item.id] = waiting;
+        }
         continue;
       }
       if (listed.any(
@@ -637,7 +736,11 @@ class SharedPreferencesDeviceHistoryTracker
       };
       if (shown) items.add(item.asKept());
     }
-    return KeptCardsView(items: items, showAnyway: showAnyway);
+    return KeptCardsView(
+      items: items,
+      showAnyway: showAnyway,
+      waiting: waitingListed,
+    );
   }
 
   /// Brings stored data up to date; answers the rows an earlier version
@@ -783,6 +886,32 @@ class _ObservedWatchNext {
     this.askFailedAt,
   });
 
+  /// [item] as its app lists it at [now]. Ruh's answer about the episode
+  /// stays while the row is on the same one and still at its end, so it is
+  /// not asked again; a row played again from earlier, or moved to another
+  /// episode, is asked about afresh when it next ends or is dropped.
+  factory _ObservedWatchNext.listed(
+    ContinueWatchingItem item,
+    _ObservedWatchNext? old,
+    DateTime now, {
+    required bool broughtBack,
+    required bool returned,
+  }) {
+    final same = old != null &&
+        old.item.episodeKey == item.episodeKey &&
+        SharedPreferencesDeviceHistoryTracker.atCredits(item);
+    return _ObservedWatchNext(
+      item: item,
+      firstSeenAt: old?.firstSeenAt ?? now,
+      lastSeenAt: now,
+      broughtBack: broughtBack,
+      returned: returned,
+      waitingFor: same ? old.waitingFor : null,
+      askedAt: same ? old.askedAt : null,
+      askFailedAt: same ? old.askFailedAt : null,
+    );
+  }
+
   final ContinueWatchingItem item;
   final DateTime firstSeenAt;
   final DateTime lastSeenAt;
@@ -825,6 +954,9 @@ class _ObservedWatchNext {
         lastSeenAt: lastSeenAt,
         firstMissingAt: firstMissingAt,
         heldSince: heldSince,
+        broughtBack: broughtBack,
+        restored: restored,
+        returned: returned,
         waitingFor: waitingFor,
         askedAt: at,
       );
@@ -835,6 +967,9 @@ class _ObservedWatchNext {
         lastSeenAt: lastSeenAt,
         firstMissingAt: firstMissingAt,
         heldSince: heldSince,
+        broughtBack: broughtBack,
+        restored: restored,
+        returned: returned,
         askFailedAt: at,
       );
 

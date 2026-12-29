@@ -55,7 +55,10 @@ class AndroidContinueWatchingRepository implements ContinueWatchingRepository {
       final items = <ContinueWatchingItem>[
         for (final item in listed)
           if (!isShortStart(item) || keptCards.showAnyway.contains(item.id))
-            item,
+            switch (keptCards.waiting[item.id]) {
+              final next? => item.withNextEpisode(next),
+              null => item,
+            },
         for (final item in keptCards.items)
           if (seen.add(item.id)) item,
       ];
