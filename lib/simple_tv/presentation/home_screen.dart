@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../domain/models.dart';
 import '../domain/repositories.dart';
 import '../ruh/ruh_models.dart';
+import 'chrome/first_look.dart';
 import 'chrome/header_overlay.dart';
 import 'chrome/home_background.dart';
 import 'chrome/primary_navigation.dart';
@@ -44,11 +45,17 @@ class SimpleTvScreen extends StatefulWidget {
     required this.dependencies,
     this.initialDestination = HomeDestination.forYou,
     this.fixedNow,
+    this.warmUp = false,
   });
 
   final SimpleTvDependencies dependencies;
   final HomeDestination initialDestination;
   final DateTime? fixedNow;
+
+  /// Whether the launcher starts the way the TV app does: the painting and
+  /// the header first, then the rows all at once ([FirstLook]) when their
+  /// pictures are in. Without it the rows show as they load.
+  final bool warmUp;
 
   @override
   State<SimpleTvScreen> createState() => _SimpleTvScreenState();
@@ -78,6 +85,14 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
   bool _wasAway = false;
   StreamSubscription<String>? _homeIntentSubscription;
 
+  /// The rows have come on after the launcher started ([FirstLook]).
+  late bool _revealed = !widget.warmUp;
+  bool _paintingShown = false;
+  final Stopwatch _sincePainting = Stopwatch();
+  bool _waitedLongEnough = false;
+  Timer? _waitLimit;
+  Timer? _settle;
+
   @override
   void initState() {
     super.initState();
@@ -103,11 +118,55 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
       },
     );
     unawaited(_controller.load());
+    if (widget.warmUp) {
+      _waitLimit = Timer(FirstLook.waitLimit, () {
+        _waitedLongEnough = true;
+        _revealWhenReady();
+      });
+    }
+  }
+
+  /// Brings the rows on once the painting shows and the first two rows have
+  /// their pictures, or once they have waited [FirstLook.waitLimit]; at
+  /// once when there are no rows to wait for (an error, nothing to show).
+  void _revealWhenReady() {
+    if (_revealed || _settle != null || !mounted) return;
+    switch (_controller.state) {
+      case LoadState.loading:
+        return;
+      case LoadState.error || LoadState.empty:
+        setState(() => _revealed = true);
+        return;
+      case LoadState.ready:
+        break;
+    }
+    final paintingReady = _paintingShown || _controller.background == null;
+    if (!_waitedLongEnough && !(paintingReady && _controller.firstRowsReady)) {
+      return;
+    }
+    // The painting finishes fading in first, and the last pictures to
+    // arrive finish decoding.
+    var wait = FirstLook.settle;
+    if (_paintingShown) {
+      final fading = HomeBackground.fadeIn - _sincePainting.elapsed;
+      if (fading > wait) wait = fading;
+    }
+    _settle = Timer(_waitedLongEnough ? Duration.zero : wait, () {
+      if (mounted) setState(() => _revealed = true);
+    });
+  }
+
+  void _paintingOnScreen() {
+    if (_paintingShown) return;
+    _paintingShown = true;
+    _sincePainting.start();
+    _revealWhenReady();
   }
 
   void _refresh() {
     if (!mounted) return;
     setState(() {});
+    _revealWhenReady();
     // The card the hero follows may have gone with this refresh (its list
     // removed, the account unlinked): the hero goes too and the shelves
     // take its room now, not at the next card focus.
@@ -176,6 +235,8 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
 
   @override
   void dispose() {
+    _waitLimit?.cancel();
+    _settle?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_homeIntentSubscription?.cancel());
     _focus.dispose();
@@ -309,10 +370,15 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
     return Stack(
       fit: StackFit.expand,
       children: [
-        HomeBackground(
-          selection: _controller.background,
-          metrics: metrics,
-        ),
+        // Starting up, the screen stays dark until the painting fades in.
+        if (widget.warmUp && _controller.state == LoadState.loading)
+          const ColoredBox(color: Colors.black)
+        else
+          HomeBackground(
+            selection: _controller.background,
+            metrics: metrics,
+            onShown: widget.warmUp && !_paintingShown ? _paintingOnScreen : null,
+          ),
         const ReadabilityScrim(),
         // The hero lies under the top bar, the shelves and the header: its
         // billboard and scrims cover the painting, not the page.
@@ -375,6 +441,9 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
 
   Widget _buildContent(TvMetrics metrics) {
     switch (_controller.state) {
+      // Starting up, nothing shows under the header until the rows come on.
+      case LoadState.loading when widget.warmUp:
+        return const SizedBox.shrink();
       case LoadState.loading:
         return StatePanel(
           key: const Key('loading-state'),
@@ -405,7 +474,7 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
         break;
     }
 
-    return AnimatedSwitcher(
+    final pages = AnimatedSwitcher(
       duration: const Duration(milliseconds: 180),
       // A page shorter than its slot (the Apps grid) stays at the top; the
       // switcher's default stack would centre it.
@@ -427,6 +496,7 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
         HomeDestination.apps => _buildApps(metrics),
       },
     );
+    return widget.warmUp ? FirstLook(revealed: _revealed, child: pages) : pages;
   }
 
   Widget _buildNew(TvMetrics metrics) {

@@ -8,16 +8,51 @@ import '../../domain/models.dart';
 import '../tv_design.dart';
 
 /// The scenic painting, one of the viewer's own pictures, or the
-/// provider artwork a session may put in its place.
+/// provider artwork a session may put in its place. A picture fades in
+/// once decoded rather than appearing at once.
 class HomeBackground extends StatelessWidget {
   const HomeBackground({
     super.key,
     required this.selection,
     required this.metrics,
+    this.onShown,
   });
 
   final BackgroundSelection? selection;
   final TvMetrics metrics;
+
+  /// Called after a frame in which the picture is on screen (or has failed
+  /// and the plain ground shows instead); it may be called more than once.
+  final VoidCallback? onShown;
+
+  static const fadeIn = Duration(milliseconds: 450);
+
+  void _shown() {
+    final callback = onShown;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+  }
+
+  Widget _fadeIn(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    if (frame != null || wasSynchronouslyLoaded) _shown();
+    if (wasSynchronouslyLoaded) return child;
+    return AnimatedOpacity(
+      opacity: frame == null ? 0 : 1,
+      duration: fadeIn,
+      curve: Curves.easeOut,
+      child: child,
+    );
+  }
+
+  Widget _failed() {
+    _shown();
+    return _plain;
+  }
 
   static const _plain = DecoratedBox(
     decoration: BoxDecoration(
@@ -53,7 +88,8 @@ class HomeBackground extends StatelessWidget {
         cacheWidth: width,
         filterQuality: FilterQuality.medium,
         semanticLabel: selection!.description,
-        errorBuilder: (_, __, ___) => _plain,
+        frameBuilder: _fadeIn,
+        errorBuilder: (_, __, ___) => _failed(),
       );
     }
     final artwork = selection!.artwork;
@@ -69,6 +105,11 @@ class HomeBackground extends StatelessWidget {
           cacheWidth: width,
           filterQuality: FilterQuality.medium,
           semanticLabel: selection!.description,
+          frameBuilder: (context, child, frame, synchronous) {
+            if (frame != null || synchronous) _shown();
+            return child;
+          },
+          errorBuilder: (_, __, ___) => _failed(),
         ),
       );
     }
@@ -78,6 +119,8 @@ class HomeBackground extends StatelessWidget {
       cacheWidth: width,
       filterQuality: FilterQuality.medium,
       semanticLabel: selection!.description,
+      frameBuilder: _fadeIn,
+      errorBuilder: (_, __, ___) => _failed(),
     );
   }
 }

@@ -51,5 +51,5 @@ Future<void> main() async {
       ? await createProductionDependencies()
       : createFixtureDependencies();
 
-  runApp(SimpleTvApp(dependencies: dependencies));
+  runApp(SimpleTvApp(dependencies: dependencies, warmUp: true));
 }

@@ -14,11 +14,15 @@ class SimpleTvApp extends StatelessWidget {
     required this.dependencies,
     this.initialDestination = HomeDestination.forYou,
     this.fixedNow,
+    this.warmUp = false,
   });
 
   final SimpleTvDependencies dependencies;
   final HomeDestination initialDestination;
   final DateTime? fixedNow;
+
+  /// See [SimpleTvScreen.warmUp].
+  final bool warmUp;
 
   @override
   Widget build(BuildContext context) => AppIconScope(
@@ -31,6 +35,7 @@ class SimpleTvApp extends StatelessWidget {
             dependencies: dependencies,
             initialDestination: initialDestination,
             fixedNow: fixedNow,
+            warmUp: warmUp,
           ),
         ),
       );

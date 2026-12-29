@@ -12,6 +12,7 @@ import '../ruh/ruh_models.dart';
 import '../ruh/ruh_shelves_repository.dart';
 import '../ruh/ruh_title_match.dart';
 import '../ruh/ruh_trending.dart';
+import 'widgets/art_shape.dart';
 
 class HomeController extends ChangeNotifier {
   HomeController(this.dependencies) : _ruh = dependencies.ruhShelves {
@@ -95,6 +96,37 @@ class HomeController extends ChangeNotifier {
     List<InstalledApp> apps,
     ({CatalogShelf? services, CatalogShelf? toBuy}) rows,
   })? _trendingMemo;
+
+  /// How many cards of a row show on screen at rest: four and part of a
+  /// fifth.
+  static const cardsOnScreen = 5;
+
+  /// Whether For You's first two rows have what they show on screen: the
+  /// data is loaded, and the pictures of the cards on screen have arrived
+  /// (or could not be had) in Continue Watching and, on a linked TV, in
+  /// Trending (whose row is known once the saved feed has been read). The
+  /// home screen keeps the rows dark until then, or until it stops waiting.
+  bool get firstRowsReady {
+    if (state != LoadState.ready) return false;
+    bool pending(ArtworkReference? artwork) =>
+        artwork != null &&
+        artworkPending(artwork) &&
+        !_unreadableArtwork.contains(_artworkKey(artwork));
+    if (continueWatching
+        .take(cardsOnScreen)
+        .any((item) => pending(item.artwork))) {
+      return false;
+    }
+    final ruh = _ruh;
+    if (ruh == null) return true;
+    if (!_ruhRestored) return false;
+    if (!ruh.isLinked) return true;
+    final trending = trendingRows.services;
+    return trending == null ||
+        !trending.items
+            .take(cardsOnScreen)
+            .any((title) => pending(title.artwork) || pending(title.cardArtwork));
+  }
 
   /// New's catalog rows, top to bottom: trending on this TV's services,
   /// trending to buy, then the account's lists.
@@ -193,6 +225,10 @@ class HomeController extends ChangeNotifier {
   var _backgroundChosen = false;
   var _disposed = false;
   final Map<String, Future<ArtworkReference>> _artworkLoads = {};
+
+  /// Pictures asked for that came back without bytes: no longer on their
+  /// way, so the rows' first appearance does not wait for them.
+  final Set<String> _unreadableArtwork = {};
 
   /// Artwork already fetched, by address. A row that comes back from a
   /// refresh with the same picture gets the very same bytes, so its card
@@ -380,6 +416,9 @@ class HomeController extends ChangeNotifier {
       if (_disposed) return;
       _ruhRestored = true;
       _applyRuhShelves(shelves);
+      // Heard even when the saved shelves match what is shown: the home
+      // screen waits to know whether the TV is linked.
+      notifyListeners();
     } on Object catch (caught) {
       if (_disposed) return;
       _ruhRestored = true;
@@ -1141,6 +1180,7 @@ class HomeController extends ChangeNotifier {
       }).whenComplete(
         () {
           _artworkLoads.remove(key);
+          if (_artworkCache.get(key) == null) _unreadableArtwork.add(key);
         },
       ),
     );
