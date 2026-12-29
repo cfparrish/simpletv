@@ -14,6 +14,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -51,6 +52,14 @@ public final class MainActivity extends FlutterActivity {
     private static final String CONTENT_EVENTS = "io.github.cfparrish.simpletv/content_changes";
     private static final String HOME_INTENTS = "io.github.cfparrish.simpletv/home_intents";
     private static final int TV_LISTINGS_PERMISSION_REQUEST = 2207;
+
+    // The launcher alive in this process. Android keeps a Home task and an
+    // ordinary one apart even for a singleTask activity, so Simple TV
+    // started as an app (Google TV's apps row, a plain start) and then as
+    // Home (the Home button) is two activities, each with its own Flutter
+    // engine and its own copy of the stored state, and the one behind would
+    // save its old copy over the newer one in front.
+    private static WeakReference<MainActivity> live = new WeakReference<>(null);
 
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     // The apps' icons are drawn one at a time on a thread of their own, so a
@@ -117,6 +126,13 @@ public final class MainActivity extends FlutterActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // The new one is the one in front: the other one closes, and its
+        // engine with it, so only one copy of the stored state is in use.
+        MainActivity other = live.get();
+        if (other != null && other != this && !other.isFinishing()) {
+            other.finish();
+        }
+        live = new WeakReference<>(this);
         super.onCreate(savedInstanceState);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_DREAMING_STARTED);
@@ -177,6 +193,7 @@ public final class MainActivity extends FlutterActivity {
 
     @Override
     protected void onDestroy() {
+        if (live.get() == this) live = new WeakReference<>(null);
         try {
             unregisterReceiver(darkReceiver);
         } catch (IllegalArgumentException notRegistered) {
