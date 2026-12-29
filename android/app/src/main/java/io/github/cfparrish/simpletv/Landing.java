@@ -4,7 +4,7 @@ package io.github.cfparrish.simpletv;
  * Where the launcher lands when it comes back to the front.
  *
  * After something the launcher itself started (an app from a card or a
- * tile, the system search, YouTube, the TV settings) the viewer comes back
+ * tile, YouTube, the TV settings) the viewer comes back
  * to where they were. After anything else that took the launcher off the
  * screen (the viewer opening it from outside, the screen going off, the
  * television sleeping, the screensaver) it opens on For You at the top. A
@@ -24,7 +24,7 @@ package io.github.cfparrish.simpletv;
  *
  * It also tells {@link HomeButtonService}, which runs outside the activity,
  * when Google TV is in front because the viewer chose it in the launcher
- * (the Google TV tile, or Watch handing over to Google TV's title page):
+ * (the Google TV tile):
  * then Google TV's home screen coming up is left alone. Any other
  * time it is replaced by the launcher.
  */
@@ -46,7 +46,7 @@ final class Landing {
         googleTvChosen = false;
     }
 
-    /** Right before the launcher opens Google TV itself (its tile, Watch). */
+    /** Right before the launcher opens Google TV itself (its tile). */
     void willOpenGoogleTv() {
         googleTvChosen = true;
     }

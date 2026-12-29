@@ -531,14 +531,20 @@ class HomeController extends ChangeNotifier {
 
   /// Play on a Finished card: its app's own link for the episode or movie,
   /// which most apps resume where it stopped; when the app refuses the link,
-  /// the TV's search for the title. False when neither opened.
+  /// the app itself, to find the title there (the TV's search no longer
+  /// takes a title from another app). False when neither opened.
   Future<bool> playFinished(CompletedItem item) async {
     final opened = await dependencies.launcher.launchProviderIntent(
       item.playbackIntent,
       expectedPackage: item.providerPackageName,
     );
     if (opened) return true;
-    return dependencies.systemServices.openSystemSearch(item.title);
+    final package = item.providerPackageName;
+    if (package == null) return false;
+    for (final app in installedApps) {
+      if (app.packageName == package) return dependencies.launcher.launchApp(app);
+    }
+    return false;
   }
 
   /// After the panel changed a rating or a list the feed differs (a

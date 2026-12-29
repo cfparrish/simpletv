@@ -35,8 +35,8 @@ const _aliases = {
 };
 
 /// The app on this TV each service (or store) is watched in, by the
-/// service's name in lower case: what the cards' chips show. It only draws
-/// the chips; Watch still opens the TV's own search.
+/// service's name in lower case: what the cards' chips show, and the app
+/// the title panel opens ([watchApp]).
 const _appIds = {
   'netflix': 'netflix',
   'amazon prime video': 'prime-video',
@@ -125,6 +125,17 @@ InstalledApp? _appFor(String service, List<InstalledApp> apps) {
   if (id == null) return null;
   for (final app in apps) {
     if (app.id.replaceFirst('fixture-', '') == id) return app;
+  }
+  return null;
+}
+
+/// The app on this TV the title panel opens [watch]'s title in: the first
+/// service in the feed's order that includes it, else the first store that
+/// rents or sells it; null when no app on this TV has it.
+InstalledApp? watchApp(WatchAvailability? watch, List<InstalledApp> apps) {
+  if (watch == null) return null;
+  for (final service in [...streamingServices(watch), ...storeServices(watch)]) {
+    if (_appFor(service, apps) case final app?) return app;
   }
   return null;
 }

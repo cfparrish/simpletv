@@ -124,7 +124,8 @@ cannot run on them. A Google TV box plugged into one of those TVs works.
   and keeps nothing of it. Without Ruh linked, nothing is sent. Disconnecting
   in the Ruh app ends the TV's access at once; disconnecting on the TV makes it
   forget the link.
-- Watch, on a title's panel, opens the TV's own search for that title.
+- Open, on a title's panel, opens the app on the TV that has the title, to
+  search for it there.
 
 ## Build it and change it
 

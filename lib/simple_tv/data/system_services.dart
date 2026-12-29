@@ -6,29 +6,15 @@ import '../domain/repositories.dart';
 import '../ruh/ruh_models.dart';
 import 'android_platform_bridge.dart';
 
-/// The television's own services: the system search for a
-/// title, the YouTube app for a validated video id, the system settings and
-/// this launcher's version. Every input is checked here and again natively.
+/// The television's own services: the YouTube app for a validated video id
+/// or a trailer search, the system settings and this launcher's version.
+/// Every input is checked here and again natively.
 class AndroidSystemServices implements SystemServices {
   const AndroidSystemServices(this.bridge);
 
   final AndroidPlatformBridge bridge;
 
   static const _maxSearchQueryLength = 200;
-
-  @override
-  Future<bool> openSystemSearch(String query) async {
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return false;
-    final bounded = trimmed.length > _maxSearchQueryLength
-        ? trimmed.substring(0, _maxSearchQueryLength)
-        : trimmed;
-    try {
-      return await bridge.openSystemSearch(bounded);
-    } on PlatformException {
-      return false;
-    }
-  }
 
   @override
   Future<bool> playYouTubeTrailer(String videoId) async {

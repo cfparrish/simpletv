@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../domain/models.dart';
 import '../domain/repositories.dart';
+import '../ruh/ruh_availability.dart';
 import '../ruh/ruh_models.dart';
 import 'chrome/first_look.dart';
 import 'chrome/header_overlay.dart';
@@ -601,12 +602,19 @@ class _SimpleTvScreenState extends State<SimpleTvScreen>
   Future<void> _showRuhPanel(CatalogTitle title, CatalogShelf shelf) async {
     _newExperienceKey.currentState?.suspendPreview();
     final rowKey = _focus.activeRowKey;
+    final app = watchApp(title.watch, _controller.installedApps);
     await showRuhTitlePanel(
       context,
       title: title,
       shelfTitle: shelf.title,
       fromRuh: shelf.kind != CatalogShelfKind.trending,
       services: widget.dependencies.systemServices,
+      openApp: app == null
+          ? null
+          : PanelOpenApp(
+              name: app.label,
+              onOpen: () => _controller.launchApp(app),
+            ),
       actions: _controller.ruhTitleActions,
       onChanged: _controller.refreshRuhAfterChange,
     );

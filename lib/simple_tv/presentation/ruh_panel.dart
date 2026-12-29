@@ -84,14 +84,28 @@ class PanelPlay {
   final Future<bool> Function() onPlay;
 }
 
+/// The app on this TV that has a catalog title ([name], as the TV calls
+/// it): [onOpen] opens it, to search for the title there, and answers
+/// whether it opened. The TV's own search no longer takes a title from
+/// another app.
+@immutable
+class PanelOpenApp {
+  const PanelOpenApp({required this.name, required this.onOpen});
+
+  final String name;
+  final Future<bool> Function() onOpen;
+}
+
 /// Opens the title panel over the page. Back closes it, and the dialog route
 /// hands focus back to the card that opened it. The future completes once
 /// the closing transition has finished, so the caller can check where focus
 /// landed (the card may have left its shelf while the panel was open). With
 /// [actions], the panel also offers Rate and Lists; [onChanged] runs once
-/// after it closes if either changed anything. A Continue Watching or
-/// Finished card's panel has no Watch or Trailer ([offerWatch] false) and
-/// may carry a [note], Play ([play]) and its [moves] (at most two).
+/// after it closes if either changed anything. A catalog card's panel opens
+/// the app that has the title ([openApp], when this TV has one). A
+/// Continue Watching or Finished card's panel has no app to open or
+/// Trailer ([offerWatch] false) and may carry a [note], Play ([play]) and
+/// its [moves] (at most two).
 Future<void> showRuhTitlePanel(
   BuildContext context, {
   required CatalogTitle title,
@@ -101,6 +115,7 @@ Future<void> showRuhTitlePanel(
   RuhTitleActions? actions,
   VoidCallback? onChanged,
   bool offerWatch = true,
+  PanelOpenApp? openApp,
   String? note,
   PanelPlay? play,
   List<PanelMove> moves = const [],
@@ -117,6 +132,7 @@ Future<void> showRuhTitlePanel(
       actions: actions,
       changes: changes,
       offerWatch: offerWatch,
+      openApp: openApp,
       note: note,
       play: play,
       moves: moves,
@@ -133,12 +149,12 @@ Future<void> showRuhTitlePanel(
 }
 
 /// Everything the feed knows about one title, in a panel on the right, with
-/// Watch (the TV's own search for the title) and Trailer (the YouTube app,
-/// by the feed's video id or by a search for the title), and, on a linked
-/// TV, Rate and Lists side by side under them. Rate opens a row of
-/// 1 to 10 on the account's score, or on 7; Lists opens the account's lists,
-/// the ones holding the title first, where Select adds or takes it off at
-/// once. Back leaves either view for the buttons, and from the buttons
+/// Open (the app on this TV that has the title, to search for it there)
+/// and Trailer (the YouTube app, by the feed's video id or by a search for
+/// the title), and, on a linked TV, Rate and Lists side by side under
+/// them. Rate opens a row of 1 to 10 on the account's score, or on 7; Lists
+/// opens the account's lists, the ones holding the title first, where
+/// Select adds or takes it off at once. Back leaves either view for the buttons, and from the buttons
 /// closes the panel. The feed never carries an intent or a URL; both
 /// launches are built here from the title and a validated YouTube id. The
 /// panel calls Ruh once when it opens (for what Rate and Lists say) and once
@@ -153,6 +169,7 @@ class RuhTitlePanel extends StatefulWidget {
     this.actions,
     this.changes,
     this.offerWatch = true,
+    this.openApp,
     this.note,
     this.play,
     this.moves = const [],
@@ -161,9 +178,13 @@ class RuhTitlePanel extends StatefulWidget {
   final CatalogTitle title;
   final SystemServices services;
 
-  /// Watch, Trailer and where to watch: a catalog card's, not a Continue
+  /// Open, Trailer and where to watch: a catalog card's, not a Continue
   /// Watching or Finished card's.
   final bool offerWatch;
+
+  /// The app Open opens; null leaves Open out (no app on this TV has the
+  /// title).
+  final PanelOpenApp? openApp;
 
   /// A line under the details: what Rate and Lists act on, or how to get
   /// them.
@@ -300,12 +321,11 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
         ),
       );
 
-  void _watch() => unawaited(
-        _launch(
-          () => widget.services.openSystemSearch(widget.title.title),
-          'Search is not available on this TV',
-        ),
-      );
+  void _open() {
+    final app = widget.openApp;
+    if (app == null) return;
+    unawaited(_launch(app.onOpen, 'Could not open ${app.name} on this TV'));
+  }
 
   void _trailer() => unawaited(
         _launch(
@@ -523,11 +543,11 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
   /// The card's moves, at most two.
   List<PanelMove> get _moves => widget.moves.take(_moveNodes.length).toList();
 
-  /// The panel's buttons, row by row: Play, Watch, Trailer, Rate and Lists
+  /// The panel's buttons, row by row: Play, Open, Trailer, Rate and Lists
   /// side by side, then the card's moves; each only when the panel has it.
   List<List<FocusNode>> get _buttonRows => [
         if (widget.play != null) [_playNode],
-        if (widget.offerWatch) [_watchNode],
+        if (widget.offerWatch && widget.openApp != null) [_watchNode],
         if (widget.offerWatch) [_trailerNode],
         if (widget.actions != null) [_rateNode, _listsNode],
         for (var index = 0; index < _moves.length; index++)
@@ -535,7 +555,7 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
       ];
 
   /// Up and Down move between the rows, Left and Right within one; Left and
-  /// Right also move between Watch and Trailer (as before). The edges stay
+  /// Right also move between Open and Trailer (as before). The edges stay
   /// put.
   KeyEventResult _buttonKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -559,7 +579,8 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
       _ when right && column < rows[row].length - 1 => rows[row][column + 1],
       _ when left && column > 0 => rows[row][column - 1],
       _ when right && node == _watchNode => _trailerNode,
-      _ when left && node == _trailerNode => _watchNode,
+      _ when left && node == _trailerNode && widget.openApp != null =>
+        _watchNode,
       _ => null,
     };
     target?.requestFocus();
@@ -798,21 +819,22 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
                               ),
                             ),
                           if (widget.offerWatch) ...[
-                            LayoutId(
-                              id: _PanelPart.watch,
-                              child: _PanelAction(
-                                key: ruhWatchButtonKey,
-                                icon: Icons.play_arrow_rounded,
-                                label: 'Watch',
-                                detail:
-                                    'Opens TV search so you can pick an app',
-                                metrics: metrics,
-                                focusNode: _watchNode,
-                                autofocus: firstButton == _watchNode,
-                                onKeyEvent: _buttonKey,
-                                onPressed: _watch,
+                            if (widget.openApp case final app?)
+                              LayoutId(
+                                id: _PanelPart.watch,
+                                child: _PanelAction(
+                                  key: ruhWatchButtonKey,
+                                  icon: Icons.open_in_new_rounded,
+                                  label: 'Open ${app.name}',
+                                  detail:
+                                      'In the app, search for ${title.title}',
+                                  metrics: metrics,
+                                  focusNode: _watchNode,
+                                  autofocus: firstButton == _watchNode,
+                                  onKeyEvent: _buttonKey,
+                                  onPressed: _open,
+                                ),
                               ),
-                            ),
                             LayoutId(
                               id: _PanelPart.trailer,
                               child: _PanelAction(
@@ -822,6 +844,7 @@ class _RuhTitlePanelState extends State<RuhTitlePanel> {
                                 detail: trailerDetail,
                                 metrics: metrics,
                                 focusNode: _trailerNode,
+                                autofocus: firstButton == _trailerNode,
                                 onKeyEvent: _buttonKey,
                                 onPressed: _trailer,
                               ),
@@ -1045,7 +1068,7 @@ class _PanelBodyLayout extends MultiChildLayoutDelegate {
   static const _artHeight = 180.0;
   static const _artWidth = 320.0;
 
-  /// Under the art, above Watch, and between the rows of buttons. Rate and
+  /// Under the art, above the buttons, and between their rows. Rate and
   /// Lists added a third row, so these are tighter than the other gaps:
   /// with them the art still has its place over one or two groups of where
   /// to watch, measured on the TV.
@@ -1156,7 +1179,7 @@ class _PanelBodyLayout extends MultiChildLayoutDelegate {
       oldDelegate.keepArt != keepArt;
 }
 
-/// Watch, Trailer, Rate or Lists: a wide button with an icon, a label and
+/// Open, Trailer, Rate or Lists: a wide button with an icon, a label and
 /// one line of what it does; ink when focused. Rate and Lists share a row,
 /// so theirs is [compact].
 class _PanelAction extends StatefulWidget {

@@ -2,12 +2,14 @@
 // resells it, and a catalog card says one thing about where its title can
 // be watched: the apps on this TV that include it (at most two), a "+"
 // when only services this TV lacks include it, the store glyph when it is
-// only for rent or sale in a store app this TV has, or nothing.
+// only for rent or sale in a store app this TV has, or nothing; and the
+// app the title panel opens: the first app here that includes the title,
+// else a store app here that rents or sells it, else none.
 // WHY: JustWatch lists "Netflix" and "Netflix Standard with Ads", and four
 // names for AMC+, for one title; the cards must not show a store next to
 // an app that already includes the title.
 // USED BY: lib/simple_tv/ruh/ruh_availability.dart (the hero's lines, the
-// panel's rows and the cards' chips).
+// panel's rows, the cards' chips and the panel's Open).
 
 import 'package:simple_tv_launcher/simple_tv/domain/models.dart';
 import 'package:simple_tv_launcher/simple_tv/ruh/ruh_availability.dart';
@@ -234,6 +236,48 @@ void main() {
         cardAvailability(const WatchAvailability(), tvApps),
         isA<Unavailable>(),
       );
+    });
+  });
+
+  group('watchApp', () {
+    test('the first app here that includes it, in the feed order', () {
+      final app = watchApp(
+        WatchAvailability(
+          stream: [offer('Mubi'), offer('HBO Max'), offer('Netflix')],
+          buy: [offer('Apple TV Store')],
+        ),
+        tvApps,
+      );
+      expect(app?.label, 'Max',
+          reason: 'Mubi has no app here; a store never beats a service');
+    });
+
+    test('only for rent or sale: a store app here that has it', () {
+      expect(
+        watchApp(
+          WatchAvailability(
+            stream: [offer('Mubi')],
+            rent: [offer('Google Play Movies'), offer('Amazon Video')],
+          ),
+          tvApps,
+        )?.label,
+        'Prime Video',
+      );
+    });
+
+    test('no app here has it, or nothing is known: none', () {
+      expect(
+        watchApp(
+          WatchAvailability(
+            stream: [offer('Mubi')],
+            buy: [offer('Fandango At Home')],
+          ),
+          tvApps,
+        ),
+        isNull,
+      );
+      expect(watchApp(null, tvApps), isNull);
+      expect(watchApp(const WatchAvailability(), tvApps), isNull);
     });
   });
 }

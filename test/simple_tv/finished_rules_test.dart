@@ -24,8 +24,8 @@
 // controller (one look at a time, so a card leaving Finished shows at
 // once), the viewer's own move,
 // the move back (held by Simple TV when the app no longer lists the title,
-// even with the show in Finished under another row), Remove and Play (with
-// the TV's search when the app refuses its link).
+// even with the show in Finished under another row), Remove and Play (the
+// app itself when it refuses its link, nothing when that will not open).
 // WHY: titles kept landing in Finished that should not have: the decision
 // came five minutes after a row vanished (apps add the next episode later),
 // went on progress read before the viewer pressed play, never undid a moved
@@ -810,20 +810,27 @@ void main() {
       controller.dispose();
     });
 
-    test("Play opens the app's own link, and the TV's search when the app "
-        'refuses it', () async {
+    test("Play opens the app's own link, and the app itself when it refuses "
+        'the link', () async {
       final world = await _World.create();
-      world.rows = [_row(95, 'Play Me', position: 98, duration: 100)];
+      world.rows = [
+        _row(95, 'Play Me',
+            package: 'fixture.max', position: 98, duration: 100),
+      ];
       final controller = await world.controller();
       final entry = controller.history.single;
 
       expect(await controller.playFinished(entry), isTrue);
       expect(world.launcher.launched, [entry.playbackIntent]);
-      expect(world.services.searches, isEmpty);
+      expect(world.launcher.opened, isEmpty);
 
       world.launcher.acceptsLinks = false;
       expect(await controller.playFinished(entry), isTrue);
-      expect(world.services.searches, ['Play Me']);
+      expect([for (final app in world.launcher.opened) app.label], ['Max']);
+
+      world.launcher.opensApps = false;
+      expect(await controller.playFinished(entry), isFalse,
+          reason: 'neither opened, which the panel says');
       controller.dispose();
     });
 

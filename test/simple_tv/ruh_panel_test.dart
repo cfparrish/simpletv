@@ -1,9 +1,11 @@
 // WHAT: the Ruh shelves on New and the title panel: linked shelves come
 // first in feed order, an empty shelf is not drawn, a focused catalog card
-// fills the hero, Select opens the panel with Watch focused, Right or Down
-// moves to Trailer and Left or Up back, Watch opens the TV's search for the
-// title, Trailer plays the YouTube id or, for a title with no usable id,
-// searches YouTube for its trailer, an unavailable search is said inline,
+// fills the hero, Select opens the panel with Open focused, Right or Down
+// moves to Trailer and Left or Up back, Open opens the app on this TV that
+// has the title (a title no app here has gets no Open, and Trailer comes
+// first), Trailer plays the YouTube id or, for a title with no usable id,
+// searches YouTube for its trailer, an app that will not open is said
+// inline,
 // where to watch is grouped with the JustWatch line, and Back closes the
 // panel with focus back on the card. When a two-line title, every group and
 // a notice crowd the panel, the art gives way and the credit and the last
@@ -50,13 +52,14 @@ typedef Shell = ({
   FixtureSystemServices services,
   FakeRuhClient client,
   CachedRuhShelvesRepository ruh,
+  FixtureContentLauncher launcher,
 });
 
 void main() {
   Future<Shell> pumpShell(
     WidgetTester tester, {
     bool linked = true,
-    bool searchAvailable = true,
+    bool appsOpen = true,
     bool youtubeAvailable = true,
     FeedResult Function(String secret, String? knownVersion)? feedAnswer,
   }) async {
@@ -74,10 +77,8 @@ void main() {
       secureStore: secure,
       privateStore: InMemoryKeyValueStore(),
     );
-    final services = FixtureSystemServices(
-      searchAvailable: searchAvailable,
-      youtubeAvailable: youtubeAvailable,
-    );
+    final services = FixtureSystemServices(youtubeAvailable: youtubeAvailable);
+    final launcher = FixtureContentLauncher()..opensApps = appsOpen;
     final fixtures = createFixtureDependencies();
     await tester.pumpWidget(
       SimpleTvApp(
@@ -90,7 +91,7 @@ void main() {
           artwork: fixtures.artwork,
           background: fixtures.background,
           settings: fixtures.settings,
-          launcher: fixtures.launcher,
+          launcher: launcher,
           diagnostics: fixtures.diagnostics,
           systemServices: services,
           ruhShelves: ruh,
@@ -98,7 +99,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    return (services: services, client: client, ruh: ruh);
+    return (services: services, client: client, ruh: ruh, launcher: launcher);
   }
 
   const upNextShelf = Key('ruh-shelf-list-up-next');
@@ -109,7 +110,7 @@ void main() {
       find.descendant(of: find.byKey(ruhPanelKey), matching: find.text(text));
 
   testWidgets(
-      'linked shelves come first on New and Select opens the panel on Watch',
+      'linked shelves come first on New and Select opens the panel on Open',
       (tester) async {
     final shell = await pumpShell(tester);
     expect(shell.client.calls, ['feed:secret-1:null']);
@@ -168,12 +169,16 @@ void main() {
     );
     expect(inPanel('Back to close'), findsOneWidget);
     expect(find.byKey(ruhWatchButtonKey), findsOneWidget);
+    expect(inPanel('Open Max'), findsOneWidget,
+        reason: 'the app this TV has for the first service that streams it');
+    expect(inPanel('In the app, search for Dune: Part Two'), findsOneWidget);
     expect(find.byKey(ruhTrailerButtonKey), findsOneWidget);
 
-    // Watch holds focus: Select searches the title and the panel stays.
+    // Open holds focus: Select opens the app and the panel stays.
+    List<String> opened() => [for (final app in shell.launcher.opened) app.label];
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
-    expect(shell.services.searches, ['Dune: Part Two']);
+    expect(opened(), ['Max']);
     expect(shell.services.trailers, isEmpty);
     expect(find.byKey(ruhPanelKey), findsOneWidget);
     expect(find.byKey(ruhPanelNoticeKey), findsNothing);
@@ -183,14 +188,13 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
     expect(shell.services.trailers, ['Way9Dexny3w']);
-    expect(shell.services.searches, hasLength(1));
+    expect(opened(), hasLength(1));
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
-    expect(shell.services.searches, hasLength(2),
-        reason: 'Left returns to Watch');
+    expect(opened(), hasLength(2), reason: 'Left returns to Open');
 
     // The buttons are stacked, so Down and Up move between them too.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -203,8 +207,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
-    expect(shell.services.searches, hasLength(3),
-        reason: 'Up returns to Watch');
+    expect(opened(), hasLength(3), reason: 'Up returns to Open');
     expect(shell.services.trailerSearches, isEmpty,
         reason: 'a title with a YouTube id never searches');
 
@@ -221,7 +224,7 @@ void main() {
       'inline', (tester) async {
     // Measured in Figtree, as on the TV: the art's place depends on it.
     await loadFigtree(tester);
-    final shell = await pumpShell(tester, searchAvailable: false);
+    final shell = await pumpShell(tester, appsOpen: false);
     // Focus changes apply between frames, so each key gets its own settle.
     for (final key in [
       LogicalKeyboardKey.arrowRight,
@@ -257,12 +260,12 @@ void main() {
       reason: 'the art has its place while everything fits',
     );
 
-    // Watch is focused first; the TV has no search, which is said inline.
+    // Open is focused first; the app does not open, which is said inline.
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
-    expect(shell.services.searches, ['Severance']);
+    expect([for (final app in shell.launcher.opened) app.label], ['Apple TV']);
     expect(find.byKey(ruhPanelNoticeKey), findsOneWidget);
-    expect(inPanel('Search is not available on this TV'), findsOneWidget);
+    expect(inPanel('Could not open Apple TV on this TV'), findsOneWidget);
     expect(find.byKey(ruhPanelKey), findsOneWidget);
 
     // Trailer searches YouTube for the title and never sends the foreign key.
@@ -274,6 +277,47 @@ void main() {
     expect(shell.services.trailers, isEmpty);
     expect(find.byKey(ruhPanelNoticeKey), findsNothing,
         reason: 'the YouTube search opened, so the notice is gone');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a title no app on this TV has gets no Open; Trailer is first',
+      (tester) async {
+    final shell = await pumpShell(
+      tester,
+      feedAnswer: (_, __) => FeedUpdated(
+        sampleFeed(
+          shelves: [
+            sampleShelfJson(
+              items: [
+                sampleItemJson(
+                  title: 'Perfect Days',
+                  watch: const {
+                    'flatrate': [
+                      {'provider_id': 11, 'provider_name': 'MUBI'},
+                    ],
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.byKey(ruhPanelKey), findsOneWidget);
+    expect(find.byKey(ruhWatchButtonKey), findsNothing);
+    expect(inPanel('MUBI'), findsOneWidget, reason: 'where to watch still says');
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'ruh-trailer');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'ruh-trailer',
+        reason: 'nothing above Trailer');
+    expect(shell.launcher.opened, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -380,7 +424,7 @@ void main() {
     const title = 'Mission: Impossible - The Final Reckoning';
     await pumpShell(
       tester,
-      searchAvailable: false,
+      appsOpen: false,
       feedAnswer: (_, __) => FeedUpdated(
         sampleFeed(
           shelves: [
@@ -421,7 +465,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
     expect(find.byKey(ruhPanelKey), findsOneWidget);
-    // Watch is focused; the TV has no search, so the notice appears too.
+    // Open is focused; the app does not open, so the notice appears too.
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
     expect(find.byKey(ruhPanelNoticeKey), findsOneWidget);
@@ -543,7 +587,7 @@ void main() {
     expect(inPanel('Not rated yet'), findsOneWidget);
     expect(inPanel('In 1 of your lists'), findsOneWidget);
 
-    // Watch, then Trailer, then Rate under them.
+    // Open, then Trailer, then Rate under them.
     await press(tester, LogicalKeyboardKey.arrowDown);
     await press(tester, LogicalKeyboardKey.arrowDown);
     expect(focused(), 'ruh-rate');
@@ -781,7 +825,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('holding Select on a card opens the same panel on Watch',
+  testWidgets('holding Select on a card opens the same panel on Open',
       (tester) async {
     final shell = await pumpShell(tester);
     await press(tester, LogicalKeyboardKey.arrowRight);
@@ -795,8 +839,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(ruhPanelKey), findsOneWidget);
     expect(focused(), 'ruh-watch');
-    expect(shell.services.searches, isEmpty,
-        reason: 'the release does not press Watch');
+    expect(shell.launcher.opened, isEmpty,
+        reason: 'the release does not press Open');
     expect(tester.takeException(), isNull);
   });
 

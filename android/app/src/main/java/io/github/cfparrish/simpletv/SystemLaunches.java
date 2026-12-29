@@ -1,7 +1,6 @@
 package io.github.cfparrish.simpletv;
 
 import android.app.Activity;
-import android.app.SearchManager;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -13,8 +12,8 @@ import java.util.regex.Pattern;
 
 /**
  * Everything the launcher starts: an app by package, a provider's own
- * playback intent, the system search for a title, the YouTube app for a
- * validated video id and the system settings. Launches are built here from
+ * playback intent, the YouTube app for a validated video id or a trailer
+ * search, and the system settings. Launches are built here from
  * validated input; the server never supplies an intent or a URL, and Dart
  * validates the same inputs before calling.
  */
@@ -84,21 +83,6 @@ final class SystemLaunches {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         start(intent);
         return true;
-    }
-
-    boolean openSystemSearch(String rawQuery) {
-        if (rawQuery == null) return false;
-        String query = rawQuery.trim();
-        if (query.isEmpty() || query.length() > MAX_SEARCH_QUERY_CHARS) return false;
-        // No FLAG_ACTIVITY_NEW_TASK here: launched into its own task, the TV's
-        // search finished to the system home on Back (seen on Android 14).
-        // Started from this activity it stacks on this task, so
-        // Back from the search returns to the panel.
-        Intent intent = new Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH)
-                .putExtra(SearchManager.QUERY, query);
-        // The search hands over to Google TV's title page.
-        landing.willOpenGoogleTv();
-        return startResolved(intent);
     }
 
     boolean playYouTubeTrailer(String videoId) {

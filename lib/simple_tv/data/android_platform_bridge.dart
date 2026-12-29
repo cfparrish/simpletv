@@ -160,13 +160,6 @@ class AndroidPlatformBridge {
   Future<String?> getAppVersion() =>
       _channel.invokeMethod<String>('getAppVersion');
 
-  Future<bool> openSystemSearch(String query) async =>
-      await _channel.invokeMethod<bool>(
-        'openSystemSearch',
-        {'query': query},
-      ) ??
-      false;
-
   Future<bool> playYouTubeTrailer(String videoId) async =>
       await _channel.invokeMethod<bool>(
         'playYouTubeTrailer',

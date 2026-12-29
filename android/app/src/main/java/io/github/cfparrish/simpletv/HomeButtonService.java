@@ -30,8 +30,8 @@ import android.view.accessibility.AccessibilityEvent;
  *   power-on choice set to the home screen, an app closing back to it, a
  *   Home press the key filter did not see), it opens Simple TV in its
  *   place. It leaves Google TV alone only when the viewer chose it in Simple
- *   TV (the Google TV tile, or Watch handing over to Google TV's title
- *   page), which is what {@link Landing#googleTvChosen()} records.
+ *   TV (the Google TV tile), which is what {@link Landing#googleTvChosen()}
+ *   records.
  * - When Simple TV's volume bar is set up, it turns the remote's renamed
  *   volume buttons into volume changes and shows that bar
  *   ({@link VolumeBar}).

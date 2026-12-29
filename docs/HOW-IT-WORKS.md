@@ -89,9 +89,8 @@ is set in Figtree.
   this on, a press of Home opens Simple TV and a hold opens the TV's quick
   settings, and when Google TV's home screen comes up by itself (the TV turning
   on, an app closing back to it) Simple TV opens in its place. It leaves Google
-  TV alone when Simple TV opened it (the Google TV tile, or Watch handing over
-  to a title page), hears window changes from Google TV's launcher only, and
-  cannot read what is on the screen. Turning it off restores the TV's own
+  TV alone when Simple TV opened it (the Google TV tile), hears window changes
+  from Google TV's launcher only, and cannot read what is on the screen. Turning it off restores the TV's own
   behaviour. SETUP.md, step 10, turns it on from the TV's settings or over
   ADB, and covers undoing it.
 - The volume bar (optional, SETUP.md step 11). Some TVs take the remote's
@@ -124,13 +123,15 @@ poster. Its corner says where the title can be watched before it is focused:
 the apps on this TV that include it (at most two, as small versions of their
 icons), a plus when only services this TV lacks include it, or a quiet price
 tag when it can only be rented or bought in a store app this TV has. The
-services are matched to the TV's apps by name for these marks only. A focused
-title fills the hero at the top of New (its backdrop as a billboard, or its
-poster framed when there is no backdrop), which names each service once,
-whatever its plan or the storefront that resells it.
+services are matched to the TV's apps by name, for these marks and for the app
+the title's panel opens. A focused title fills the hero at the top of New (its
+backdrop as a billboard, or its poster framed when there is no backdrop), which
+names each service once, whatever its plan or the storefront that resells it.
 Select on a card opens a panel with the title, year, runtime or season count,
-where it streams (or rents or sells) and its buttons: **Watch** opens the
-television's own search for the title, so the viewer picks an app there, and
+where it streams (or rents or sells) and its buttons: **Open** opens the app
+on this television that streams the title (or, failing that, one that rents or
+sells it), where the viewer searches for it, and a title no app here has gets
+no Open; and
 **Trailer** plays the title's trailer in the YouTube app by the video id the
 feed names, or, when the feed names no usable video, opens the YouTube app on
 a search for the title's trailer. The feed never carries an intent or a URL;
@@ -292,8 +293,8 @@ While another app is in front, Simple TV notes where the rows have got to
 nothing decided), so a title watched to its end is judged by how far it got.
 
 Select on a Finished card opens its panel: Play opens the app's own link
-(most apps resume where it stopped; if the app refuses the link, the TV's
-search for the title opens instead), Move back puts it back in Continue
+(most apps resume where it stopped; if the app refuses the link, the app
+itself opens instead), Move back puts it back in Continue
 Watching at the episode it had (held by Simple TV until the app lists the
 title again, if the app no longer does), and Remove clears it from the row
 without putting it in Continue Watching.

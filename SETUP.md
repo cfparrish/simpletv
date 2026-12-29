@@ -81,8 +81,8 @@ What to know about Simple TV:
     settings;
   - when Google TV's home screen comes up on its own (the TV turning on, an app
     closing), Simple TV opens in its place;
-  - choosing Google TV inside Simple TV (its Google TV tile, or Watch on a
-    title) leaves Google TV on the screen.
+  - choosing Google TV inside Simple TV (its Google TV tile) leaves Google TV
+    on the screen.
 
   It acts only on the Home key and on Google TV's home screen, can't read what
   is on the screen, and keeps nothing. Step 10 turns it on, by the person in

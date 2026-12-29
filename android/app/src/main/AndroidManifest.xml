@@ -34,8 +34,8 @@
 
     <!--
       Package visibility for the launches the launcher resolves before it
-      starts them: installed TV apps, the system search, the YouTube app (or
-      any viewer of https links) for a trailer, and the system settings.
+      starts them: installed TV apps, the YouTube app (or any viewer of https
+      links) for a trailer, and the system settings.
     -->
     <queries>
         <intent>
@@ -45,9 +45,6 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-        <intent>
-            <action android:name="android.search.action.GLOBAL_SEARCH" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />

@@ -33,8 +33,8 @@ import io.flutter.plugin.common.MethodChannel;
  *
  * It can enumerate launchable TV apps, read provider-published TV rows, decode
  * local artwork, and launch an exact provider-owned intent. For the catalog
- * shelves it also opens the system search for a title, the YouTube app for a
- * validated video id and the system settings, keeps one device secret
+ * shelves it also opens the YouTube app for a validated video id or a trailer
+ * search and the system settings, keeps one device secret
  * encrypted under an Android Keystore key, and reads and writes a few plain
  * files in the app's private storage. It deliberately has no package
  * deletion, settings mutation, overlay, notification, boot, or Watch Next
@@ -298,10 +298,6 @@ public final class MainActivity extends FlutterActivity {
                             call.argument("intentUri"),
                             call.argument("expectedPackage")
                     )
-            );
-            case "openSystemSearch" -> runOnCaller(
-                    result,
-                    () -> launches.openSystemSearch(call.argument("query"))
             );
             case "playYouTubeTrailer" -> runOnCaller(
                     result,

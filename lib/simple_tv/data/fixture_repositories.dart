@@ -518,8 +518,17 @@ class FixtureContentLauncher implements ContentLauncher {
   /// The links handed to apps, in order.
   final List<Uri> launched = [];
 
+  /// Whether apps open when asked.
+  bool opensApps = true;
+
+  /// The apps asked to open, in order.
+  final List<InstalledApp> opened = [];
+
   @override
-  Future<bool> launchApp(InstalledApp app) async => true;
+  Future<bool> launchApp(InstalledApp app) async {
+    opened.add(app);
+    return opensApps;
+  }
 
   @override
   Future<bool> launchProviderIntent(
@@ -553,27 +562,18 @@ class FixtureDiagnosticsRepository implements DiagnosticsRepository {
 /// Records every launch and answers with the availability it was given.
 class FixtureSystemServices implements SystemServices {
   FixtureSystemServices({
-    this.searchAvailable = true,
     this.youtubeAvailable = true,
     this.settingsAvailable = true,
     this.version = '0.1.0',
   });
 
-  final bool searchAvailable;
   final bool youtubeAvailable;
   final bool settingsAvailable;
   final String? version;
-  final List<String> searches = [];
   final List<String> trailers = [];
   final List<String> trailerSearches = [];
   var settingsOpened = 0;
   var quickSettingsOpened = 0;
-
-  @override
-  Future<bool> openSystemSearch(String query) async {
-    searches.add(query);
-    return searchAvailable;
-  }
 
   @override
   Future<bool> playYouTubeTrailer(String videoId) async {

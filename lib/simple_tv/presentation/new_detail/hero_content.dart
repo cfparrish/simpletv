@@ -160,7 +160,7 @@ HeroContent? _catalogContent(
         ],
         availability: availabilitySegments(title.watch),
         synopsis: title.overview,
-        hint: 'Select for Watch, Trailer, Rate and Lists',
+        hint: 'Select for Trailer, Rate and Lists',
       );
     }
   }

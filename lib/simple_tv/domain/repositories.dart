@@ -191,9 +191,6 @@ abstract interface class DiagnosticsRepository {
 /// intent from validated input and answers false when nothing on this
 /// television handles it.
 abstract interface class SystemServices {
-  /// Opens the system search with [query] (a title) typed in.
-  Future<bool> openSystemSearch(String query);
-
   /// Plays the YouTube video [videoId] in the YouTube app, or in another
   /// handler of YouTube links when the app is absent.
   Future<bool> playYouTubeTrailer(String videoId);
@@ -216,9 +213,6 @@ abstract interface class SystemServices {
 /// The default without a platform behind it: nothing can be opened.
 class UnavailableSystemServices implements SystemServices {
   const UnavailableSystemServices();
-
-  @override
-  Future<bool> openSystemSearch(String query) async => false;
 
   @override
   Future<bool> playYouTubeTrailer(String videoId) async => false;
